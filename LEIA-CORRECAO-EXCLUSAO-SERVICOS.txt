@@ -1,0 +1,11 @@
+CORREÇÃO DA EXCLUSÃO DE SERVIÇOS
+
+1. Execute primeiro SQL-CORRIGIR-EXCLUSAO-SERVICOS.sql no Supabase SQL Editor.
+2. Atualize os arquivos do projeto no GitHub usando este ZIP.
+3. Aguarde o deploy da Vercel e faça Ctrl+F5 no site.
+
+A exclusão remove os itens de appointment_items ligados ao serviço e depois o próprio serviço.
+Os registros da tabela appointments são preservados.
+A conta de administrador e as configurações do Supabase não são removidas.
+
+A exclusão é permanente. A função SQL verifica public.is_admin() antes de executar.

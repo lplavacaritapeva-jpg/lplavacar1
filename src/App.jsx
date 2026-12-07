@@ -65,8 +65,12 @@ function App() {
   }
   async function loadPublicServices() {
     if (!isSupabaseConfigured) return;
-    const { data, error } = await supabase.from('services').select('*').eq('active', true);
-    if (!error && data?.length) setServices(data);
+    const { data, error } = await supabase.from('services').select('*').eq('active', true).order('name');
+    if (error) {
+      setNotice(`Não foi possível atualizar os serviços: ${error.message}`);
+      return;
+    }
+    setServices(data || []);
   }
 
   async function adminDeleteRecord(table, id) {
@@ -136,9 +140,22 @@ function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   async function deleteService(id) {
-    if (!window.confirm('Deseja realmente excluir este serviço?')) return;
-    const { error } = await supabase.from('services').delete().eq('id', id);
-    setNotice(error?.message || 'Serviço excluído.'); await loadPublicServices();
+    if (!window.confirm('Deseja realmente excluir este serviço? Os itens de agendamento vinculados a ele também serão removidos.')) return;
+    setBusy(true);
+    setNotice('');
+    const { error } = await supabase.rpc('lp_admin_delete_service', { p_service_id: Number(id) });
+    setBusy(false);
+    if (error) {
+      setNotice(`Não foi possível excluir o serviço: ${error.message}`);
+      return;
+    }
+    if (String(editingService) === String(id)) {
+      setEditingService(null);
+      setServiceForm({ name: '', description: '', price: '', duration: '60', active: true, image_url: '' });
+      setServiceImageFile(null);
+    }
+    setNotice('Serviço excluído com sucesso.');
+    await loadPublicServices();
   }
   async function submitAppointment(event) {
     event.preventDefault();
@@ -199,7 +216,7 @@ function App() {
   if (screen === 'login') return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={signIn} onBack={() => setScreen('site')} busy={busy} notice={notice} configured={isSupabaseConfigured} authReady={authReady} />;
   if (screen === 'admin' && session) return <AdminDashboard
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
-    services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} serviceImageFile={serviceImageFile} setServiceImageFile={setServiceImageFile} editingService={editingService}
+    services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} editingService={editingService}
     onSaveService={saveService} onEditService={editService} onDeleteService={deleteService} busy={busy}
     records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
   />;
@@ -389,7 +406,7 @@ function StoreOrdersPanel({ records, recordsLoading, onRefresh, onDeleteRecord }
   </div></section>;
 }
 
-function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, serviceImageFile, setServiceImageFile, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh, onDeleteRecord }) {
+function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh, onDeleteRecord }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [form, setForm] = useState({active:true,stock_qty:'0'});
   const [editingId, setEditingId] = useState(null);

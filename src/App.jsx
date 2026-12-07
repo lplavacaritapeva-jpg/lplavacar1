@@ -130,12 +130,23 @@ function App() {
 
   async function loadRecords(table) {
     if (!session || !isSupabaseConfigured) return;
-    setRecordsLoading(true); setRecords([]); setNotice('');
+    setRecordsLoading(true);
+    setNotice('');
     const actualTable = table === 'vehicles' ? 'customer_vehicles' : table;
-    const { data, error } = await supabase.from(actualTable).select('*').order('id', { ascending: false }).limit(100);
-    if (error) setNotice(`Não foi possível carregar ${titles[table] || table}: ${error.message}`);
-    else setRecords(data || []);
-    setRecordsLoading(false);
+    try {
+      const request = supabase.from(actualTable).select('*').order('id', { ascending: false }).limit(100);
+      const { data, error } = await Promise.race([
+        request,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('A consulta demorou mais de 25 segundos. Verifique a conexão com o Supabase.')), 25000))
+      ]);
+      if (error) throw error;
+      setRecords(data || []);
+    } catch (error) {
+      console.error(`Erro ao carregar ${actualTable}:`, error);
+      setNotice(`Não foi possível carregar ${titles[table] || table}: ${error.message || 'erro de conexão'}`);
+    } finally {
+      setRecordsLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -478,9 +489,14 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
   async function saveRecord(e) {
     e.preventDefault();
     if (!cfg || saving) return;
+
     setSaving(true);
     setLocalError('');
-    setSaveStep('Preparando cadastro...');
+    const wait = (promise, ms, message) => Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms))
+    ]);
+
     try {
       const payload = {};
       cfg.fields.forEach(([key,,type]) => {
@@ -497,46 +513,65 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
       });
 
       if ((activeModule === 'products' || activeModule === 'sale_vehicles') && productImageFiles.length) {
-        setSaveStep(`Otimizando ${productImageFiles.length} foto(s)...`);
-        const prepared = await Promise.all(productImageFiles.map(optimizeVehiclePhoto));
-        setSaveStep(`Enviando ${prepared.length} foto(s) para o armazenamento...`);
-        const uploadResults = await Promise.all(prepared.map(async (file, index) => {
-          const ext = file.type === 'image/webp' ? 'webp' : ((file.name.split('.').pop() || 'jpg').toLowerCase());
+        const urls = [];
+        for (let index = 0; index < productImageFiles.length; index += 1) {
+          const original = productImageFiles[index];
+          setSaveStep(`Preparando foto ${index + 1} de ${productImageFiles.length}...`);
+          const prepared = await wait(
+            optimizeVehiclePhoto(original),
+            20000,
+            `A preparação da foto ${index + 1} demorou demais. Tente uma imagem menor.`
+          );
+          setSaveStep(`Enviando foto ${index + 1} de ${productImageFiles.length}...`);
+          const ext = prepared.type === 'image/webp' ? 'webp' : ((prepared.name.split('.').pop() || 'jpg').toLowerCase());
           const storagePath = `${activeModule}/${crypto.randomUUID()}.${ext}`;
-          const uploadPromise = supabase.storage.from('lp-media').upload(storagePath, file, {
-            upsert: false, contentType: file.type || 'image/jpeg'
-          });
-          let timeoutId;
-          const timeoutPromise = new Promise((_, reject) => {
-            timeoutId = setTimeout(() => reject(new Error(`Tempo esgotado ao enviar a foto ${index + 1}. Verifique a conexão e tente novamente.`)), 90000);
-          });
-          let uploadResponse;
-          try { uploadResponse = await Promise.race([uploadPromise, timeoutPromise]); }
-          finally { clearTimeout(timeoutId); }
-          if (uploadResponse.error) throw new Error(`Falha ao enviar ${file.name}: ${uploadResponse.error.message}`);
-          const url = supabase.storage.from('lp-media').getPublicUrl(storagePath).data.publicUrl;
-          if (!url) throw new Error(`Não foi possível obter o endereço da foto ${index + 1}.`);
-          return url;
-        }));
+          const uploadResponse = await wait(
+            supabase.storage.from('lp-media').upload(storagePath, prepared, {
+              upsert: false,
+              contentType: prepared.type || 'image/jpeg'
+            }),
+            45000,
+            `O envio da foto ${index + 1} demorou mais de 45 segundos.`
+          );
+          if (uploadResponse.error) {
+            throw new Error(`Falha ao enviar "${original.name}": ${uploadResponse.error.message}`);
+          }
+          const publicUrl = supabase.storage.from('lp-media').getPublicUrl(storagePath)?.data?.publicUrl;
+          if (!publicUrl) throw new Error(`Não foi possível obter o endereço da foto ${index + 1}.`);
+          urls.push(publicUrl);
+        }
         if (activeModule === 'sale_vehicles') {
-          payload.image_urls = uploadResults;
-          payload.image_url = uploadResults[0] || null;
-        } else payload.image_url = uploadResults[0] || null;
+          payload.image_urls = urls;
+          payload.image_url = urls[0] || null;
+        } else {
+          payload.image_url = urls[0] || null;
+        }
       }
 
-      setSaveStep(editingId ? 'Atualizando veículo no banco...' : 'Gravando veículo no banco...');
-      const query = editingId
-        ? supabase.from(cfg.table).update(payload).eq('id', editingId)
-        : supabase.from(cfg.table).insert(payload);
-      const result = await query.select('id').maybeSingle();
-      if (result.error) throw new Error(result.error.message);
-      if (!result.data?.id) throw new Error('Nenhum registro foi atualizado. Verifique a permissão de edição deste usuário.');
+      setSaveStep(editingId ? 'Atualizando dados do veículo...' : 'Gravando cadastro...');
+      const request = editingId
+        ? supabase.from(cfg.table).update(payload).eq('id', editingId).select('id').maybeSingle()
+        : supabase.from(cfg.table).insert(payload).select('id').maybeSingle();
+      const result = await wait(
+        request,
+        25000,
+        'O Supabase não respondeu à gravação em 25 segundos. Verifique a conexão e tente novamente.'
+      );
+      if (result.error) throw new Error(`O banco recusou a gravação: ${result.error.message}`);
+      if (!result.data?.id) {
+        throw new Error('O banco não confirmou a alteração. O usuário pode não ter permissão para editar este registro.');
+      }
 
       setProductImageFiles([]);
-      setSaveStep('Cadastro salvo. Atualizando a lista...');
-      resetForm();
-      await onRefresh();
+      setSaveStep('');
+      setSaving(false);
       setLocalError('Registro salvo com sucesso.');
+      resetForm();
+      // Atualiza a tabela sem deixar o botão de salvar preso aguardando a consulta.
+      Promise.resolve(onRefresh?.()).catch(error => {
+        console.error('Registro salvo, mas a lista não atualizou:', error);
+        setLocalError('Registro salvo, mas não foi possível atualizar a lista. Clique em Atualizar.');
+      });
     } catch (error) {
       console.error('Erro ao salvar registro:', error);
       setLocalError(error?.message || 'Não foi possível salvar. Tente novamente.');

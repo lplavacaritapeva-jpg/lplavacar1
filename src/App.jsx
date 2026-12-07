@@ -20,7 +20,7 @@ const modules = [
   { id: 'expenses', label: 'Despesas', icon: '↘' },
 ];
 const titles = Object.fromEntries(modules.map(x => [x.id, x.label]));
-const money = cents => Number(cents || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const money = cents => (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateTime = value => value ? new Date(value).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 
 function App() {
@@ -204,7 +204,7 @@ const adminTables = {
   ], columns:['code','customer_name','phone','vehicle','plate','start_at','status','total_cents'], order:'start_at' },
   customers: { table:'customers', label:'Clientes', fields:[['full_name','Nome completo','text',true],['phone','WhatsApp','text',true],['email','E-mail','email',false]], columns:['id','full_name','phone','email','created_at'], order:'created_at' },
   vehicles: { table:'customer_vehicles', label:'Veículos', fields:[['customer_id','ID do cliente','number',true],['vehicle','Veículo / modelo','text',true],['plate','Placa','text',false]], columns:['id','customer_id','vehicle','plate','created_at'], order:'created_at' },
-  products: { table:'products', label:'Produtos e estoque', fields:[['name','Nome do produto','text',true],['description','Descrição','textarea',false],['sku','Código / SKU','text',false],['cost_cents','Custo (centavos)','number',true],['price_cents','Preço (centavos)','number',true],['stock_qty','Estoque inicial','number',true],['min_stock_qty','Estoque mínimo','number',true],['active','Produto ativo','checkbox',false]], columns:['id','name','sku','cost_cents','price_cents','stock_qty','min_stock_qty','active'], order:'created_at' },
+  products: { table:'products', label:'Produtos e estoque', fields:[['name','Nome do produto','text',true],['description','Descrição','textarea',false],['sku','Código / SKU','text',false],['cost_cents','Custo (R$)','number',true],['price_cents','Preço de venda (R$)','number',true],['stock_qty','Estoque inicial','number',true],['min_stock_qty','Estoque mínimo','number',true],['active','Produto ativo','checkbox',false]], columns:['id','name','sku','cost_cents','price_cents','stock_qty','min_stock_qty','active'], order:'created_at' },
   expenses: { table:'expenses', label:'Despesas', fields:[['description','Descrição','text',true],['category','Categoria','text',true],['amount_cents','Valor (centavos)','number',true],['due_date','Vencimento','date',false],['payment_method','Forma de pagamento','text',false],['notes','Observações','textarea',false]], columns:['id','description','category','amount_cents','due_date','paid_at','payment_method','notes'], order:'created_at' }
 };
 
@@ -319,9 +319,9 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
   const activeLabel = titles[activeModule] || 'Painel';
   const cfg = adminTables[activeModule];
   function navigate(id) { setActiveModule(id); setSidebarOpen(false); setForm(id==='products'?{active:true,stock_qty:'0'}:{}); setEditingId(null); setLocalError(''); }
-  function startEdit(row) { setEditingId(row.id); const next={}; cfg.fields.forEach(([key,,type])=>{let v=row[key]; if(type==='datetime-local' && v) v=new Date(v).toISOString().slice(0,16); if(type==='checkbox') v=Boolean(v); next[key]=v ?? '';}); setForm(next); window.scrollTo({top:0,behavior:'smooth'}); }
+  function startEdit(row) { setEditingId(row.id); const next={}; cfg.fields.forEach(([key,,type])=>{let v=row[key]; if(type==='datetime-local' && v) v=new Date(v).toISOString().slice(0,16); if(type==='checkbox') v=Boolean(v); if(activeModule==='products'&&(key==='cost_cents'||key==='price_cents'))v=(Number(v||0)/100).toFixed(2); next[key]=v ?? '';}); setForm(next); window.scrollTo({top:0,behavior:'smooth'}); }
   function resetForm(){setForm(activeModule==='products'?{active:true,stock_qty:'0'}:{});setEditingId(null);setLocalError('');}
-  async function saveRecord(e){e.preventDefault(); if(!cfg)return; setSaving(true);setLocalError('');const payload={};cfg.fields.forEach(([key,,type])=>{let v=form[key];if(v===''||v===undefined){if(type==='checkbox')payload[key]=false;return;}if(type==='number')v=Number(v);if(type==='datetime-local')v=new Date(v).toISOString();payload[key]=v;});
+  async function saveRecord(e){e.preventDefault(); if(!cfg)return; setSaving(true);setLocalError('');const payload={};cfg.fields.forEach(([key,,type])=>{let v=form[key];if(v===''||v===undefined){if(type==='checkbox')payload[key]=false;return;}if(type==='number')v=Number(v);if(activeModule==='products'&&(key==='cost_cents'||key==='price_cents'))v=Math.round(v*100);if(type==='datetime-local')v=new Date(v).toISOString();payload[key]=v;});
     const result=editingId?await supabase.from(cfg.table).update(payload).eq('id',editingId):await supabase.from(cfg.table).insert(payload);
     setSaving(false);if(result.error){setLocalError(result.error.message);return;}resetForm();onRefresh();}
   async function removeRecord(id){if(!window.confirm('Confirma a exclusão deste registro?'))return;const {error}=await supabase.from(cfg.table).delete().eq('id',id);if(error)setLocalError(error.message);else onRefresh();}

@@ -25,6 +25,7 @@ const dateTime = value => value ? new Date(value).toLocaleString('pt-BR', { date
 
 function App() {
   const [services, setServices] = useState(demoServices);
+  const [publicProducts, setPublicProducts] = useState([]);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Tudo');
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -39,7 +40,8 @@ function App() {
   const [records, setRecords] = useState([]);
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [appointmentForm, setAppointmentForm] = useState({ customer_name: '', phone: '', vehicle: '', plate: '', start_at: '', service_id: '' });
-  const [serviceForm, setServiceForm] = useState({ name: '', description: '', price: '', duration: '60', active: true });
+  const [serviceForm, setServiceForm] = useState({ name: '', description: '', price: '', duration: '60', active: true, image_url: '' });
+  const [serviceImageFile, setServiceImageFile] = useState(null);
   const [editingService, setEditingService] = useState(null);
 
   useEffect(() => {
@@ -49,7 +51,12 @@ function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  useEffect(() => { loadPublicServices(); }, []);
+  useEffect(() => { loadPublicServices(); loadPublicProducts(); }, []);
+  async function loadPublicProducts() {
+    if (!isSupabaseConfigured) return;
+    const { data, error } = await supabase.from('products').select('id,name,description,price_cents,image_url').eq('active', true).gt('stock_qty', 0).order('name');
+    if (!error) setPublicProducts(data || []);
+  }
   async function loadPublicServices() {
     if (!isSupabaseConfigured) return;
     const { data, error } = await supabase.from('services').select('*').eq('active', true);
@@ -91,19 +98,27 @@ function App() {
   }
   async function saveService(event) {
     event.preventDefault(); setBusy(true); setNotice('');
-    const payload = { name: serviceForm.name.trim(), description: serviceForm.description.trim(), price_cents: Math.round(Number(serviceForm.price || 0) * 100), duration_min: Number(serviceForm.duration || 60), active: serviceForm.active };
+    let image_url = serviceForm.image_url || null;
+    if (serviceImageFile) {
+      const ext = (serviceImageFile.name.split('.').pop() || 'jpg').toLowerCase();
+      const path = `services/${crypto.randomUUID()}.${ext}`;
+      const { error: uploadError } = await supabase.storage.from('lp-media').upload(path, serviceImageFile, { upsert: false, contentType: serviceImageFile.type });
+      if (uploadError) { setBusy(false); setNotice(`Falha ao enviar imagem: ${uploadError.message}`); return; }
+      image_url = supabase.storage.from('lp-media').getPublicUrl(path).data.publicUrl;
+    }
+    const payload = { name: serviceForm.name.trim(), description: serviceForm.description.trim(), price_cents: Math.round(Number(serviceForm.price || 0) * 100), duration_min: Number(serviceForm.duration || 60), buffer_min: 0, sort_order: 0, active: serviceForm.active, image_url };
     const result = editingService
       ? await supabase.from('services').update(payload).eq('id', editingService)
       : await supabase.from('services').insert(payload);
     setBusy(false);
     if (result.error) { setNotice(result.error.message); return; }
     setNotice('Serviço salvo com sucesso.'); setEditingService(null);
-    setServiceForm({ name: '', description: '', price: '', duration: '60', active: true });
+    setServiceForm({ name: '', description: '', price: '', duration: '60', active: true, image_url: '' }); setServiceImageFile(null);
     await loadPublicServices();
   }
   function editService(item) {
     setEditingService(item.id);
-    setServiceForm({ name: item.name || '', description: item.description || '', price: (Number(item.price_cents || 0) / 100).toFixed(2), duration: String(item.duration_min || 60), active: Boolean(item.active) });
+    setServiceForm({ name: item.name || '', description: item.description || '', price: (Number(item.price_cents || 0) / 100).toFixed(2), duration: String(item.duration_min || 60), active: Boolean(item.active), image_url: item.image_url || '' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   async function deleteService(id) {
@@ -130,7 +145,7 @@ function App() {
         appointment_id: created.id, service_id: Number(chosen.id), name_snapshot: chosen.name,
         price_cents: chosen.price_cents || 0, duration_min: chosen.duration_min || 60,
       });
-      if (itemError) console.error('Agendamento criado, mas o item não foi registrado:', itemError.message);
+      if (itemError) { await supabase.from('appointments').delete().eq('id', created.id); setBusy(false); setNotice(`Não foi possível vincular o serviço ao agendamento: ${itemError.message}`); return; }
     }
     setBusy(false);
     if (error) setNotice(error.message);
@@ -166,10 +181,11 @@ function App() {
 
     <section className="services-section" id="servicos"><div className="section-title"><div><p className="eyebrow">LP Lava Car Express</p><h2>Explore nossos cuidados</h2><p>Encontre o serviço ideal para o seu veículo.</p></div><label className="service-search"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar serviço" /></label></div>
       <div className="category-row">{categories.map(c => <button key={c} className={selectedCategory === c ? 'active' : ''} onClick={() => setSelectedCategory(c)}>{c}</button>)}</div>
-      <div className="service-grid">{visibleServices.map((item, index) => <article className="service-card" key={item.id}><div className={`service-art art-${index % 4}`}><span>{['✧', '◈', '✦', '◇'][index % 4]}</span></div><div className="service-card-content"><div className="service-meta"><span>{item.category || 'Cuidado automotivo'}</span><span>{item.duration_min || 60} min</span></div><h3>{item.name}</h3><p>{item.description}</p><div className="service-bottom"><strong>{money(item.price_cents)}</strong><a href="#agendar" onClick={() => setAppointmentForm(v => ({ ...v, service_id: String(item.id) }))}>Agendar ↗</a></div></div></article>)}</div>
+      <div className="service-grid">{visibleServices.map((item, index) => <article className="service-card" key={item.id}><div className={`service-art art-${index % 4}`}>{item.image_url ? <img src={item.image_url} alt={item.name} /> : <span>{['✧', '◈', '✦', '◇'][index % 4]}</span>}</div><div className="service-card-content"><div className="service-meta"><span>{item.category || 'Cuidado automotivo'}</span><span>{item.duration_min || 60} min</span></div><h3>{item.name}</h3><p>{item.description}</p><div className="service-bottom"><strong>{money(item.price_cents)}</strong><a href="#agendar" onClick={() => setAppointmentForm(v => ({ ...v, service_id: String(item.id) }))}>Agendar ↗</a></div></div></article>)}</div>
       {!visibleServices.length && <p className="empty-state">Nenhum serviço encontrado.</p>}
     </section>
 
+    {publicProducts.length > 0 && <section className="services-section products-section" id="produtos"><div className="section-title"><div><p className="eyebrow">Nossa loja</p><h2>Produtos disponíveis</h2><p>Confira os produtos disponíveis no Lava Car.</p></div></div><div className="service-grid">{publicProducts.map(item => <article className="service-card" key={item.id}><div className="service-art">{item.image_url ? <img src={item.image_url} alt={item.name}/> : <span>◇</span>}</div><div className="service-card-content"><h3>{item.name}</h3><p>{item.description || ''}</p><div className="service-bottom"><strong>{money(item.price_cents)}</strong><span>Disponível</span></div></div></article>)}</div></section>}
     <section className="booking-section" id="agendar"><div className="booking-intro"><p className="eyebrow">Vamos cuidar do seu carro?</p><h2>Agende seu<br /><span>atendimento.</span></h2><p>Preencha seus dados e nossa equipe entrará em contato para confirmar o melhor horário.</p><div className="booking-note">✦ Seu horário será confirmado pela nossa equipe.</div></div>
       <form className="booking-form" onSubmit={submitAppointment}><div className="form-heading"><h3>Solicitar agendamento</h3><p>Campos com * são obrigatórios.</p></div>
         <label>Nome completo *<input required value={appointmentForm.customer_name} onChange={e => setAppointmentForm(v => ({ ...v, customer_name: e.target.value }))} placeholder="Seu nome" /></label>
@@ -316,14 +332,22 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [productImageFile, setProductImageFile] = useState(null);
   const activeLabel = titles[activeModule] || 'Painel';
   const cfg = adminTables[activeModule];
   function navigate(id) { setActiveModule(id); setSidebarOpen(false); setForm(id==='products'?{active:true,stock_qty:'0'}:{}); setEditingId(null); setLocalError(''); }
   function startEdit(row) { setEditingId(row.id); const next={}; cfg.fields.forEach(([key,,type])=>{let v=row[key]; if(type==='datetime-local' && v) v=new Date(v).toISOString().slice(0,16); if(type==='checkbox') v=Boolean(v); if(activeModule==='products'&&(key==='cost_cents'||key==='price_cents'))v=(Number(v||0)/100).toFixed(2); next[key]=v ?? '';}); setForm(next); window.scrollTo({top:0,behavior:'smooth'}); }
   function resetForm(){setForm(activeModule==='products'?{active:true,stock_qty:'0'}:{});setEditingId(null);setLocalError('');}
   async function saveRecord(e){e.preventDefault(); if(!cfg)return; setSaving(true);setLocalError('');const payload={};cfg.fields.forEach(([key,,type])=>{let v=form[key];if(v===''||v===undefined){if(type==='checkbox')payload[key]=false;return;}if(type==='number')v=Number(v);if(activeModule==='products'&&(key==='cost_cents'||key==='price_cents'))v=Math.round(v*100);if(type==='datetime-local')v=new Date(v).toISOString();payload[key]=v;});
+    if(activeModule==='products' && productImageFile){
+      const ext=(productImageFile.name.split('.').pop()||'jpg').toLowerCase();
+      const path=`products/${crypto.randomUUID()}.${ext}`;
+      const {error:uploadError}=await supabase.storage.from('lp-media').upload(path,productImageFile,{upsert:false,contentType:productImageFile.type});
+      if(uploadError){setSaving(false);setLocalError(`Falha ao enviar imagem: ${uploadError.message}`);return;}
+      payload.image_url=supabase.storage.from('lp-media').getPublicUrl(path).data.publicUrl;
+    }
     const result=editingId?await supabase.from(cfg.table).update(payload).eq('id',editingId):await supabase.from(cfg.table).insert(payload);
-    setSaving(false);if(result.error){setLocalError(result.error.message);return;}resetForm();onRefresh();}
+    setSaving(false);if(result.error){setLocalError(result.error.message);return;}setProductImageFile(null);resetForm();onRefresh();}
   async function removeRecord(id){if(!window.confirm('Confirma a exclusão deste registro?'))return;const {error}=await supabase.from(cfg.table).delete().eq('id',id);if(error)setLocalError(error.message);else onRefresh();}
   const columns=cfg?.columns || [];
   return <main className="dashboard-shell">
@@ -331,10 +355,10 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
     <div className="dashboard-main"><header className="dashboard-topbar"><button className="sidebar-toggle" onClick={()=>setSidebarOpen(v=>!v)}>☰</button><div><p className="eyebrow">LP Lava Car Express</p><h1>{activeLabel}</h1></div><button className="topbar-site" onClick={onBack}>Ver site ↗</button><button className="topbar-logout" onClick={onSignOut} title="Encerrar sessão">⇥ Sair do admin</button></header>
       {notice&&<div className="dashboard-alert">{notice}</div>}{localError&&<div className="dashboard-alert">{localError}</div>}
       {activeModule==='overview'&&<section className="dashboard-content"><div className="welcome-panel"><div><p className="eyebrow">Bem-vindo de volta</p><h2>Seu negócio, em um só lugar.</h2><p>Gerencie clientes, veículos, serviços e a operação do Lava Car.</p></div><span className="welcome-symbol">✦</span></div><div className="metric-grid"><article><span>Serviços disponíveis</span><strong>{services.length}</strong><small>Catálogo atual</small></article><article><span>Módulos de gestão</span><strong>{modules.length - 1}</strong><small>Operação administrativa</small></article><article><span>Integração</span><strong className="metric-status">{isSupabaseConfigured?'Conectada':'Pendente'}</strong><small>Banco de dados Supabase</small></article></div><div className="quick-panel"><h3>Acesso rápido</h3><p>Escolha uma área para administrar.</p><div className="quick-grid">{modules.filter(m=>m.id!=='overview').map(m=><button key={m.id} onClick={()=>navigate(m.id)}><span>{m.icon}</span>{m.label}<b>→</b></button>)}</div></div></section>}
-      {activeModule==='services'&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingService?'Editar serviço':'Cadastrar serviço'}</h2><p>Os serviços ativos aparecem no site público.</p></div></div><form className="admin-form-grid" onSubmit={onSaveService}><label>Nome do serviço<input required value={serviceForm.name} onChange={e=>setServiceForm(v=>({...v,name:e.target.value}))}/></label><label>Preço (R$)<input type="number" min="0" step="0.01" value={serviceForm.price} onChange={e=>setServiceForm(v=>({...v,price:e.target.value}))}/></label><label>Duração (minutos)<input type="number" min="1" value={serviceForm.duration} onChange={e=>setServiceForm(v=>({...v,duration:e.target.value}))}/></label><label className="wide-field">Descrição<textarea rows="3" value={serviceForm.description} onChange={e=>setServiceForm(v=>({...v,description:e.target.value}))}/></label><label className="checkbox-field"><input type="checkbox" checked={serviceForm.active} onChange={e=>setServiceForm(v=>({...v,active:e.target.checked}))}/> Serviço ativo</label><div className="form-buttons"><button className="button-primary" disabled={busy}>Salvar serviço</button></div></form></div><div className="admin-section-card"><div className="card-heading"><h2>Serviços cadastrados ({services.length})</h2><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><div className="responsive-table"><table><thead><tr><th>Serviço</th><th>Preço</th><th>Duração</th><th>Status</th><th>Ações</th></tr></thead><tbody>{services.map(s=><tr key={s.id}><td>{s.name}<small>{s.description}</small></td><td>{money(s.price_cents)}</td><td>{s.duration_min} min</td><td>{s.active?'Ativo':'Inativo'}</td><td className="actions-cell"><button onClick={()=>onEditService(s)}>Editar</button><button className="delete-action" onClick={()=>onDeleteService(s.id)}>Excluir</button></td></tr>)}</tbody></table></div></div></section>}
+      {activeModule==='services'&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingService?'Editar serviço':'Cadastrar serviço'}</h2><p>Os serviços ativos aparecem no site público.</p></div></div><form className="admin-form-grid" onSubmit={onSaveService}><label>Nome do serviço<input required value={serviceForm.name} onChange={e=>setServiceForm(v=>({...v,name:e.target.value}))}/></label><label>Preço (R$)<input type="number" min="0" step="0.01" value={serviceForm.price} onChange={e=>setServiceForm(v=>({...v,price:e.target.value}))}/></label><label>Duração (minutos)<input type="number" min="1" value={serviceForm.duration} onChange={e=>setServiceForm(v=>({...v,duration:e.target.value}))}/></label><label className="wide-field">Descrição<textarea rows="3" value={serviceForm.description} onChange={e=>setServiceForm(v=>({...v,description:e.target.value}))}/></label><label className="wide-field">Foto do serviço<input type="file" accept="image/*" onChange={e=>setServiceImageFile(e.target.files?.[0] || null)}/>{serviceForm.image_url && !serviceImageFile && <img className="admin-image-preview" src={serviceForm.image_url} alt="Foto atual do serviço"/>}{serviceImageFile && <small>Imagem selecionada: {serviceImageFile.name}</small>}</label><label className="checkbox-field"><input type="checkbox" checked={serviceForm.active} onChange={e=>setServiceForm(v=>({...v,active:e.target.checked}))}/> Serviço ativo</label><div className="form-buttons"><button className="button-primary" disabled={busy}>Salvar serviço</button></div></form></div><div className="admin-section-card"><div className="card-heading"><h2>Serviços cadastrados ({services.length})</h2><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><div className="responsive-table"><table><thead><tr><th>Serviço</th><th>Preço</th><th>Duração</th><th>Status</th><th>Ações</th></tr></thead><tbody>{services.map(s=><tr key={s.id}><td>{s.name}<small>{s.description}</small></td><td>{money(s.price_cents)}</td><td>{s.duration_min} min</td><td>{s.active?'Ativo':'Inativo'}</td><td className="actions-cell"><button onClick={()=>onEditService(s)}>Editar</button><button className="delete-action" onClick={()=>onDeleteService(s.id)}>Excluir</button></td></tr>)}</tbody></table></div></div></section>}
       {activeModule==='sales'&&<SalesPanel services={services} records={records} recordsLoading={recordsLoading} onRefresh={onRefresh}/> }
       {activeModule==='payments'&&<PaymentsPanel records={records} recordsLoading={recordsLoading} onRefresh={onRefresh}/>}
-      {cfg&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingId?'Editar':'Cadastrar'} — {cfg.label}</h2><p>Preencha os campos e salve no banco de dados.</p></div><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><form className="admin-form-grid" onSubmit={saveRecord}>{cfg.fields.map(([key,label,type,required,options])=><label key={key} className={type==='textarea'?'wide-field':''}>{label}{type==='select'?<select required={required} value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}><option value="">Selecione</option>{options.map(o=>Array.isArray(o)?<option key={o[0]} value={o[0]}>{o[1]}</option>:<option key={o} value={o}>{o}</option>)}</select>:type==='textarea'?<textarea rows="3" value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/>:<input type={type==='checkbox'?'checkbox':type} required={required} min={type==='number'?0:undefined} checked={type==='checkbox'?Boolean(form[key]):undefined} value={type==='checkbox'?undefined:form[key]??''} onChange={e=>setForm(v=>({...v,[key]:type==='checkbox'?e.target.checked:e.target.value}))}/>}</label>)}<div className="form-buttons"><button className="button-primary" disabled={saving}>{saving?'Salvando…':'Salvar registro'}</button>{editingId&&<button type="button" className="button-secondary" onClick={resetForm}>Cancelar edição</button>}</div></form></div><div className="admin-section-card"><div className="card-heading"><div><h2>{cfg.label} cadastrados</h2><p>{records.length} registros carregados nesta consulta</p></div></div>{recordsLoading?<div className="loading-state">Carregando…</div>:!records.length?<div className="empty-admin"><span>▤</span><h3>Nenhum registro para exibir</h3><p>Cadastre o primeiro registro usando o formulário acima.</p></div>:<div className="responsive-table"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll('_',' ')}</th>)}<th>Ações</th></tr></thead><tbody>{records.map(row=><tr key={row.id}>{columns.map(k=><td key={k}>{row[k]===null||row[k]===undefined?'—':typeof row[k]==='boolean'?(row[k]?'Sim':'Não'):String(row[k])}</td>)}<td className="actions-cell"><button onClick={()=>startEdit(row)}>Editar</button><button className="delete-action" onClick={()=>removeRecord(row.id)}>Excluir</button></td></tr>)}</tbody></table></div>}</div></section>}
+      {cfg&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingId?'Editar':'Cadastrar'} — {cfg.label}</h2><p>Preencha os campos e salve no banco de dados.</p></div><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><form className="admin-form-grid" onSubmit={saveRecord}>{cfg.fields.map(([key,label,type,required,options])=><label key={key} className={type==='textarea'?'wide-field':''}>{label}{type==='select'?<select required={required} value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}><option value="">Selecione</option>{options.map(o=>Array.isArray(o)?<option key={o[0]} value={o[0]}>{o[1]}</option>:<option key={o} value={o}>{o}</option>)}</select>:type==='textarea'?<textarea rows="3" value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/>:<input type={type==='checkbox'?'checkbox':type} required={required} min={type==='number'?0:undefined} checked={type==='checkbox'?Boolean(form[key]):undefined} value={type==='checkbox'?undefined:form[key]??''} onChange={e=>setForm(v=>({...v,[key]:type==='checkbox'?e.target.checked:e.target.value}))}/>}</label>)}{activeModule==='products'&&<label className="wide-field">Foto do produto<input type="file" accept="image/*" onChange={e=>setProductImageFile(e.target.files?.[0]||null)}/>{form.image_url&&<img className="admin-image-preview" src={form.image_url} alt="Foto atual do produto"/>}{productImageFile&&<small>Imagem selecionada: {productImageFile.name}</small>}</label>}<div className="form-buttons"><button className="button-primary" disabled={saving}>{saving?'Salvando…':'Salvar registro'}</button>{editingId&&<button type="button" className="button-secondary" onClick={resetForm}>Cancelar edição</button>}</div></form></div><div className="admin-section-card"><div className="card-heading"><div><h2>{cfg.label} cadastrados</h2><p>{records.length} registros carregados nesta consulta</p></div></div>{recordsLoading?<div className="loading-state">Carregando…</div>:!records.length?<div className="empty-admin"><span>▤</span><h3>Nenhum registro para exibir</h3><p>Cadastre o primeiro registro usando o formulário acima.</p></div>:<div className="responsive-table"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll('_',' ')}</th>)}<th>Ações</th></tr></thead><tbody>{records.map(row=><tr key={row.id}>{columns.map(k=><td key={k}>{k==='image_url'&&row[k]?<img className="admin-table-thumb" src={row[k]} alt="Foto do produto"/>:row[k]===null||row[k]===undefined?'—':typeof row[k]==='boolean'?(row[k]?'Sim':'Não'):String(row[k])}</td>)}<td className="actions-cell"><button onClick={()=>startEdit(row)}>Editar</button><button className="delete-action" onClick={()=>removeRecord(row.id)}>Excluir</button></td></tr>)}</tbody></table></div>}</div></section>}
       <footer className="dashboard-footer">LP Lava Car Express · Painel administrativo</footer>
     </div><nav className="dashboard-mobile-nav">{modules.slice(0,5).map(m=><button key={m.id} className={activeModule===m.id?'selected':''} onClick={()=>navigate(m.id)}><span>{m.icon}</span><small>{m.label==='Visão geral'?'Início':m.label}</small></button>)}<button onClick={()=>setSidebarOpen(v=>!v)}><span>•••</span><small>Mais</small></button></nav>
   </main>;

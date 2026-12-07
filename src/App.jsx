@@ -28,7 +28,7 @@ const dateTime = value => value ? new Date(value).toLocaleString('pt-BR', { date
 function App() {
   const [services, setServices] = useState(demoServices);
   const [publicProducts, setPublicProducts] = useState([]);
-  const [saleVehicles, setSaleVehicles] = useState([]);
+  const [saleVehicles, setSaleVehicles] = useState([]);\n  const [saleVehiclesLoading, setSaleVehiclesLoading] = useState(true);\n  const [saleVehiclesError, setSaleVehiclesError] = useState('');
   const [vehicleGallery, setVehicleGallery] = useState(null);
   const [storeCart, setStoreCart] = useState([]);
   const [storeCustomer, setStoreCustomer] = useState({ name: '', phone: '' });
@@ -62,9 +62,28 @@ function App() {
 
   useEffect(() => { loadPublicServices(); loadPublicProducts(); loadSaleVehicles(); }, []);
   async function loadSaleVehicles() {
-    if (!isSupabaseConfigured) return;
-    const { data, error } = await supabase.from('sale_vehicles').select('*').eq('status', 'disponivel').order('created_at', { ascending: false });
-    if (!error) setSaleVehicles(data || []);
+    setSaleVehiclesLoading(true);
+    setSaleVehiclesError('');
+    if (!isSupabaseConfigured) {
+      setSaleVehiclesError('Não foi possível conectar ao catálogo de veículos.');
+      setSaleVehiclesLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('sale_vehicles')
+        .select('*')
+        .eq('status', 'disponivel');
+      if (error) throw error;
+      const ordered = (data || []).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+      setSaleVehicles(ordered);
+    } catch (error) {
+      console.error('Erro ao carregar veículos da LP:', error);
+      setSaleVehiclesError(`Não foi possível carregar os veículos: ${error.message || 'erro de conexão'}`);
+      setSaleVehicles([]);
+    } finally {
+      setSaleVehiclesLoading(false);
+    }
   }
   async function loadPublicProducts() {
     if (!isSupabaseConfigured) return;
@@ -260,7 +279,7 @@ function App() {
       {!visibleServices.length && <p className="empty-state">Nenhum serviço encontrado.</p>}
     </section>
 
-    {saleVehicles.length > 0 && <section className="services-section products-section" id="veiculos-a-venda"><div className="section-title"><div><p className="eyebrow">Estoque próprio</p><h2>Veículos da LP Lava Car à venda</h2><p>Confira os veículos disponíveis e negocie diretamente com nossa equipe.</p></div></div><div className="vehicle-sale-grid">{saleVehicles.map(v=>{const photos=[...new Set([...(Array.isArray(v.image_urls)?v.image_urls:[]),v.image_url].filter(Boolean))];return <article className="service-card vehicle-sale-card" key={v.id}><button type="button" className="vehicle-main-photo" onClick={()=>photos.length&&setVehicleGallery({title:`${v.brand} ${v.model}`,photos,index:0})} aria-label={`Ver fotos de ${v.brand} ${v.model}`}>{photos.length?<img src={photos[0]} alt={`${v.brand} ${v.model}`} loading="lazy"/>:<span>🚘</span>}{photos.length>1&&<small className="vehicle-photo-count">+{photos.length-1} fotos · Ver galeria</small>}</button><div className="service-card-content"><h3>{v.brand} {v.model}</h3><p>{v.year} · {Number(v.mileage||0).toLocaleString('pt-BR')} km</p><strong>{money(v.price_cents)}</strong><p>{[v.transmission,v.fuel,v.color].filter(Boolean).join(' · ')}</p><a className="button-primary" href={`https://wa.me/5515997378341?text=${encodeURIComponent(`Olá! Tenho interesse no veículo ${v.brand} ${v.model} anunciado pela LP Lava Car.`)}`} target="_blank" rel="noreferrer">Tenho interesse</a></div></article>})}</div></section>}
+    <section className="services-section products-section" id="veiculos-a-venda"><div className="section-title"><div><p className="eyebrow">Estoque próprio</p><h2>Veículos da LP Lava Car à venda</h2><p>Confira os veículos disponíveis e negocie diretamente com nossa equipe.</p></div></div>{saleVehiclesLoading ? <p className="empty-state">Carregando veículos...</p> : saleVehiclesError ? <p className="empty-state">{saleVehiclesError}</p> : saleVehicles.length === 0 ? <p className="empty-state">Nenhum veículo disponível no momento.</p> : <div className="vehicle-sale-grid">{saleVehicles.map(v=>{const photos=[...new Set([...(Array.isArray(v.image_urls)?v.image_urls:[]),v.image_url].filter(Boolean))];return <article className="service-card vehicle-sale-card" key={v.id}><button type="button" className="vehicle-main-photo" onClick={()=>photos.length&&setVehicleGallery({title:`${v.brand} ${v.model}`,photos,index:0})} aria-label={`Ver fotos de ${v.brand} ${v.model}`}>{photos.length?<img src={photos[0]} alt={`${v.brand} ${v.model}`} loading="lazy"/>:<span>🚘</span>}{photos.length>1&&<small className="vehicle-photo-count">+{photos.length-1} fotos · Ver galeria</small>}</button><div className="service-card-content"><h3>{v.brand} {v.model}</h3><p>{v.year} · {Number(v.mileage||0).toLocaleString('pt-BR')} km</p><strong>{money(v.price_cents)}</strong><p>{[v.transmission,v.fuel,v.color].filter(Boolean).join(' · ')}</p><a className="button-primary" href={`https://wa.me/5515997378341?text=${encodeURIComponent(`Olá! Tenho interesse no veículo ${v.brand} ${v.model} anunciado pela LP Lava Car.`)}`} target="_blank" rel="noreferrer">Tenho interesse</a></div></article>})}</div></section>
     {vehicleGallery && <div className="vehicle-gallery-backdrop" role="dialog" aria-modal="true" aria-label={`Galeria ${vehicleGallery.title}`} onClick={()=>setVehicleGallery(null)}><div className="vehicle-gallery-dialog" onClick={e=>e.stopPropagation()}><div className="vehicle-gallery-header"><strong>{vehicleGallery.title}</strong><button type="button" onClick={()=>setVehicleGallery(null)} aria-label="Fechar galeria">✕</button></div><div className="vehicle-gallery-stage"><button type="button" className="gallery-arrow" aria-label="Foto anterior" disabled={vehicleGallery.photos.length<2} onClick={()=>setVehicleGallery(g=>({...g,index:(g.index-1+g.photos.length)%g.photos.length}))}>‹</button><img src={vehicleGallery.photos[vehicleGallery.index]} alt={`${vehicleGallery.title} — foto ${vehicleGallery.index+1}`} /><button type="button" className="gallery-arrow" aria-label="Próxima foto" disabled={vehicleGallery.photos.length<2} onClick={()=>setVehicleGallery(g=>({...g,index:(g.index+1)%g.photos.length}))}>›</button></div><div className="vehicle-gallery-footer"><span>Foto {vehicleGallery.index+1} de {vehicleGallery.photos.length}</span><div className="vehicle-gallery-thumbs">{vehicleGallery.photos.map((photo,i)=><button type="button" key={`${photo}-${i}`} className={i===vehicleGallery.index?'active':''} onClick={()=>setVehicleGallery(g=>({...g,index:i}))} aria-label={`Abrir foto ${i+1}`}><img src={photo} alt="" loading="lazy"/></button>)}</div></div></div></div>}
     {publicProducts.length > 0 && <section className="services-section products-section" id="produtos"><div className="section-title"><div><p className="eyebrow">Nossa loja</p><h2>Produtos disponíveis</h2><p>Escolha seus produtos e finalize o pedido para retirar no Lava Car.</p></div></div><div className="service-grid">{publicProducts.map(item => <article className="service-card" key={item.id}><div className="service-art">{item.image_url ? <img src={item.image_url} alt={item.name}/> : <span>◇</span>}</div><div className="service-card-content"><h3>{item.name}</h3><p>{item.description || ''}</p><div className="service-bottom"><strong>{money(item.price_cents)}</strong><button type="button" className="button-primary" onClick={() => addStoreProduct(item)}>Adicionar ao carrinho +</button></div></div></article>)}</div>
       <div className="store-checkout"><div className="store-cart"><h3>Seu carrinho</h3>{!storeCart.length?<p>Seu carrinho está vazio.</p>:<>{storeCart.map(item=><div className="store-cart-row" key={item.id}><span>{item.name} × {item.quantity}</span><strong>{money(item.price_cents*item.quantity)}</strong><button type="button" onClick={()=>setStoreCart(v=>v.filter(x=>x.id!==item.id))}>Remover</button></div>)}<p className="store-total">Total: {money(storeTotalCents)}</p></>}</div>

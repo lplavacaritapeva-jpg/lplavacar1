@@ -216,7 +216,7 @@ function App() {
   if (screen === 'login') return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={signIn} onBack={() => setScreen('site')} busy={busy} notice={notice} configured={isSupabaseConfigured} authReady={authReady} />;
   if (screen === 'admin' && session) return <AdminDashboard
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
-    services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} editingService={editingService}
+    services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} serviceImageFile={serviceImageFile} setServiceImageFile={setServiceImageFile} editingService={editingService}
     onSaveService={saveService} onEditService={editService} onDeleteService={deleteService} busy={busy}
     records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
   />;
@@ -406,7 +406,7 @@ function StoreOrdersPanel({ records, recordsLoading, onRefresh, onDeleteRecord }
   </div></section>;
 }
 
-function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh, onDeleteRecord }) {
+function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, serviceImageFile, setServiceImageFile, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh, onDeleteRecord }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [form, setForm] = useState({active:true,stock_qty:'0'});
   const [editingId, setEditingId] = useState(null);

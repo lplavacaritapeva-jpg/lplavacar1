@@ -127,3 +127,7 @@
 .pix-instructions small{display:block;margin-top:12px;line-height:1.5;color:#666}
 .store-order-form .button-primary{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 @media(max-width:760px){.store-checkout{grid-template-columns:1fr}.store-cart-row{grid-template-columns:1fr auto}.store-cart-row button{grid-column:1/-1;text-align:left}}
+
+.reset-data-card { border: 1px solid rgba(190, 60, 60, .35); }
+.reset-data-card .delete-action { padding: 12px 18px; border-radius: 10px; background: #a83232; color: #fff; border: 0; cursor: pointer; font-weight: 700; }
+.reset-data-card .delete-action:hover { background: #842626; }

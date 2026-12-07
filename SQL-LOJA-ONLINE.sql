@@ -129,3 +129,63 @@ revoke all on function public.lp_confirm_store_order(uuid) from public;
 grant execute on function public.lp_confirm_store_order(uuid) to authenticated;
 grant select on public.store_orders, public.store_order_items to authenticated;
 
+
+-- ADMIN: exclusao individual e limpeza geral dos dados operacionais.
+-- Mantem auth.users, public.admins e configuracoes do Supabase intactos.
+
+create or replace function public.lp_admin_delete_record(p_table text, p_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then raise exception 'not_authorized'; end if;
+  if p_id is null or trim(p_id) = '' then raise exception 'ID inválido.'; end if;
+
+  if p_table = 'sales' then
+    delete from public.payments where sale_id::text = p_id;
+    delete from public.sale_items where sale_id::text = p_id;
+    delete from public.sales where id::text = p_id;
+  elsif p_table = 'store_orders' then
+    delete from public.store_orders where id::text = p_id;
+  elsif p_table = 'payments' then
+    delete from public.payments where id::text = p_id;
+  else
+    raise exception 'Tabela não autorizada para exclusão.';
+  end if;
+end;
+$$;
+
+revoke all on function public.lp_admin_delete_record(text,text) from public;
+grant execute on function public.lp_admin_delete_record(text,text) to authenticated;
+
+create or replace function public.lp_admin_reset_business_data()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then raise exception 'not_authorized'; end if;
+
+  -- Registros dependentes primeiro.
+  delete from public.store_order_items;
+  delete from public.store_orders;
+  delete from public.payments;
+  delete from public.sale_items;
+  delete from public.stock_movements;
+  delete from public.audit_logs;
+  delete from public.sales;
+  delete from public.appointment_items;
+  delete from public.appointments;
+  delete from public.customer_vehicles;
+  delete from public.expenses;
+  delete from public.products;
+  delete from public.services;
+  delete from public.customers;
+end;
+$$;
+
+revoke all on function public.lp_admin_reset_business_data() from public;
+grant execute on function public.lp_admin_reset_business_data() to authenticated;

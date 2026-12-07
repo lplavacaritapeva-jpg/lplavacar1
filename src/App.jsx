@@ -92,8 +92,47 @@ function App() {
   }
 
   useEffect(() => {
-    if (session && activeModule !== 'overview' && activeModule !== 'services') loadRecords(activeModule);
-  }, [session, activeModule]);
+    if (!session || screen !== 'admin') return undefined;
+
+    let alive = true;
+    const refreshCurrentView = async () => {
+      if (!alive || document.visibilityState === 'hidden') return;
+      if (activeModule !== 'overview' && activeModule !== 'services') {
+        await loadRecords(activeModule);
+      }
+      await Promise.all([loadPublicServices(), loadPublicProducts()]);
+    };
+
+    // Carrega imediatamente ao entrar/trocar de módulo.
+    refreshCurrentView();
+
+    // Atualiza quando o usuário volta para a aba/app no celular.
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshCurrentView();
+    };
+    const handleFocus = () => refreshCurrentView();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+
+    // Realtime quando as tabelas estão habilitadas na publicação do Supabase.
+    const channel = supabase
+      .channel(`lp-dashboard-${activeModule}`)
+      .on('postgres_changes', { event: '*', schema: 'public' }, () => {
+        refreshCurrentView();
+      })
+      .subscribe();
+
+    // Fallback: mantém os dados sincronizados mesmo se Realtime não estiver habilitado.
+    const intervalId = window.setInterval(refreshCurrentView, 30000);
+
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(intervalId);
+      supabase.removeChannel(channel);
+    };
+  }, [session, screen, activeModule]);
 
   const categories = useMemo(() => ['Tudo', ...new Set(services.map(s => s.category).filter(Boolean))], [services]);
   const visibleServices = useMemo(() => services.filter(s =>
@@ -218,7 +257,7 @@ function App() {
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
     services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} serviceImageFile={serviceImageFile} setServiceImageFile={setServiceImageFile} editingService={editingService}
     onSaveService={saveService} onEditService={editService} onDeleteService={deleteService} busy={busy}
-    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
+    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => activeModule === 'services' ? loadPublicServices() : activeModule === 'overview' ? Promise.all([loadPublicServices(), loadPublicProducts()]) : loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
   />;
 
   return <main className="site-shell">

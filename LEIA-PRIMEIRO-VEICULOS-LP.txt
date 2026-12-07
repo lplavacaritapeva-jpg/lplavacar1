@@ -1,0 +1,12 @@
+VEÍCULOS DA LP LAVA CAR À VENDA
+
+1. Execute SQL-VEICULOS-LP-A-VENDA.sql no SQL Editor do Supabase de produção.
+2. Confirme que o bucket de Storage `lp-media` já existe e permite upload para administradores (o projeto já utiliza esse bucket para imagens de serviços/produtos).
+3. Publique os arquivos deste projeto no repositório GitHub ligado à Vercel de produção.
+
+O menu novo é separado de "Veículos dos clientes".
+O cadastro permite marca, modelo/versão, ano, quilometragem, preço, câmbio, combustível, cor, descrição, status e uma foto principal.
+Somente veículos com status "disponivel" aparecem na vitrine pública.
+O botão de interesse usa o WhatsApp comercial já configurado no projeto.
+
+Não apaga nem altera tabelas existentes.

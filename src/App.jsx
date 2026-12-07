@@ -82,6 +82,18 @@ function App() {
   }
 
   async function loadRecords(table) {
+    // Visão geral e Serviços não correspondem a tabelas do banco.
+    // Impede consultas acidentais a public.overview/public.services via este carregador genérico.
+    if (table === 'overview') {
+      setRecords([]);
+      setRecordsLoading(false);
+      return;
+    }
+    if (table === 'services') {
+      await loadPublicServices();
+      setRecordsLoading(false);
+      return;
+    }
     if (!session || !isSupabaseConfigured) return;
     setRecordsLoading(true); setRecords([]); setNotice('');
     const actualTable = table === 'vehicles' ? 'customer_vehicles' : table;
@@ -218,7 +230,9 @@ function App() {
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
     services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} serviceImageFile={serviceImageFile} setServiceImageFile={setServiceImageFile} editingService={editingService}
     onSaveService={saveService} onEditService={editService} onDeleteService={deleteService} busy={busy}
-    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
+    records={records} recordsLoading={recordsLoading} notice={notice}
+    onRefresh={() => activeModule === 'services' ? loadPublicServices() : activeModule === 'overview' ? Promise.resolve() : loadRecords(activeModule)}
+    onDeleteRecord={adminDeleteRecord}
   />;
 
   return <main className="site-shell">

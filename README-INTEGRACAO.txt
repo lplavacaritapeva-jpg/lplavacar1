@@ -30,3 +30,8 @@ O código utiliza as tabelas existentes: services, appointments, customers, vehi
 O cadastro de serviços grava name, description, price_cents, duration_min e active (sem exigir coluna category).
 O formulário público grava customer_name, phone, vehicle, plate, start_at, end_at, status e total_cents em appointments.
 O dashboard de módulos gerais é de consulta. CRUD completo de clientes, veículos, caixa, estoque e despesas requer validar os campos e políticas reais dessas tabelas antes de ativar gravações.
+
+ATUALIZAÇÃO VISUAL (07/12/2026)
+- A imagem que aparecia à direita do banner principal foi corrigida.
+- O banner agora utiliza a logo oficial em public/logo.png, no lugar da imagem roxa public/hero.png.
+- A imagem antiga foi mantida no projeto, mas não é mais utilizada no banner.

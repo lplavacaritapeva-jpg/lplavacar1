@@ -151,7 +151,7 @@ function App() {
         <div className="hero-actions"><a className="button-primary" href="#agendar">Agendar agora <span>↗</span></a><a className="button-quiet" href="#servicos">Conhecer serviços</a></div>
         <div className="hero-proof"><span>✦ Atendimento cuidadoso</span><span>✦ Qualidade em cada detalhe</span></div>
       </div>
-      <div className="hero-visual"><img src="/hero.png" alt="Detalhamento e cuidado automotivo" /></div>
+      <div className="hero-visual"><img src="/logo.png" alt="LP Lava Car Express" /></div>
     </section>
 
     <section className="services-section" id="servicos"><div className="section-title"><div><p className="eyebrow">LP Lava Car Express</p><h2>Explore nossos cuidados</h2><p>Encontre o serviço ideal para o seu veículo.</p></div><label className="service-search"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar serviço" /></label></div>

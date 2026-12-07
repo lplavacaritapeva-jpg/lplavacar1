@@ -231,7 +231,7 @@ function App() {
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
     services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} serviceImageFile={serviceImageFile} setServiceImageFile={setServiceImageFile} editingService={editingService}
     onSaveService={saveService} onEditService={editService} onDeleteService={deleteService} busy={busy}
-    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
+    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={async () => { await loadRecords(activeModule); if (activeModule === 'sale_vehicles') await loadSaleVehicles(); }} onDeleteRecord={adminDeleteRecord}
   />;
 
   return <main className="site-shell">
@@ -421,6 +421,32 @@ function StoreOrdersPanel({ records, recordsLoading, onRefresh, onDeleteRecord }
   </div></section>;
 }
 
+async function prepareVehicleImage(file) {
+  if (!file.type?.startsWith('image/')) throw new Error(`O arquivo ${file.name} não é uma imagem válida.`);
+  // Reduz fotos grandes no navegador antes do envio ao Storage.
+  if (file.size <= 1200 * 1024) return file;
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Não foi possível preparar a imagem no navegador.');
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+  if (!blob) throw new Error(`Não foi possível comprimir ${file.name}.`);
+  return new File([blob], `${file.name.replace(/\\.[^.]+$/, '')}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+}
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label}: tempo limite excedido. Verifique a conexão e as permissões do Supabase Storage.`)), ms); })
+  ]).finally(() => clearTimeout(timer));
+}
+
 function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, serviceImageFile, setServiceImageFile, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh, onDeleteRecord }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [form, setForm] = useState({active:true,stock_qty:'0'});
@@ -433,21 +459,64 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
   function navigate(id) { setActiveModule(id); setSidebarOpen(false); setForm(id==='products'?{active:true,stock_qty:'0'}:{}); setEditingId(null); setLocalError(''); }
   function startEdit(row) { setEditingId(row.id); const next={}; cfg.fields.forEach(([key,,type])=>{let v=row[key]; if(type==='datetime-local' && v) v=new Date(v).toISOString().slice(0,16); if(type==='checkbox') v=Boolean(v); if((activeModule==='products'&&(key==='cost_cents'||key==='price_cents'))||(activeModule==='sale_vehicles'&&key==='price_cents'))v=(Number(v||0)/100).toFixed(2); next[key]=v ?? '';}); setForm(next); window.scrollTo({top:0,behavior:'smooth'}); }
   function resetForm(){setForm(activeModule==='products'?{active:true,stock_qty:'0'}:{});setEditingId(null);setLocalError('');}
-  async function saveRecord(e){e.preventDefault(); if(!cfg)return; setSaving(true);setLocalError('');const payload={};cfg.fields.forEach(([key,,type])=>{let v=form[key];if(v===''||v===undefined){if(type==='checkbox')payload[key]=false;return;}if(type==='number')v=Number(v);if((activeModule==='products'&&(key==='cost_cents'||key==='price_cents'))||(activeModule==='sale_vehicles'&&key==='price_cents'))v=Math.round(v*100);if(type==='datetime-local')v=new Date(v).toISOString();payload[key]=v;});
-    if((activeModule==='products' || activeModule==='sale_vehicles') && productImageFiles.length){
-      const uploadedUrls=[];
-      for(const file of productImageFiles){
-        const ext=(file.name.split('.').pop()||'jpg').toLowerCase();
-        const path=`${activeModule}/${crypto.randomUUID()}.${ext}`;
-        const {error:uploadError}=await supabase.storage.from('lp-media').upload(path,file,{upsert:false,contentType:file.type});
-        if(uploadError){setSaving(false);setLocalError(`Falha ao enviar ${file.name}: ${uploadError.message}`);return;}
-        uploadedUrls.push(supabase.storage.from('lp-media').getPublicUrl(path).data.publicUrl);
+  async function saveRecord(e) {
+    e.preventDefault();
+    if (!cfg || saving) return;
+    setSaving(true);
+    setLocalError('');
+    try {
+      const payload = {};
+      cfg.fields.forEach(([key,,type]) => {
+        let v = form[key];
+        if (v === '' || v === undefined) {
+          if (type === 'checkbox') payload[key] = false;
+          return;
+        }
+        if (type === 'number') v = Number(v);
+        if ((activeModule === 'products' && (key === 'cost_cents' || key === 'price_cents')) ||
+            (activeModule === 'sale_vehicles' && key === 'price_cents')) v = Math.round(v * 100);
+        if (type === 'datetime-local') v = new Date(v).toISOString();
+        payload[key] = v;
+      });
+
+      if ((activeModule === 'products' || activeModule === 'sale_vehicles') && productImageFiles.length) {
+        const storage = supabase.storage.from('lp-media');
+        const uploadedUrls = await Promise.all(productImageFiles.map(async (originalFile) => {
+          const file = activeModule === 'sale_vehicles' ? await prepareVehicleImage(originalFile) : originalFile;
+          const ext = file.type === 'image/jpeg' ? 'jpg' : ((file.name.split('.').pop() || 'jpg').toLowerCase());
+          const path = `${activeModule}/${crypto.randomUUID()}.${ext}`;
+          const { error: uploadError } = await withTimeout(
+            storage.upload(path, file, { upsert: false, contentType: file.type || 'application/octet-stream', cacheControl: '3600' }),
+            60000,
+            `Envio de ${originalFile.name}`
+          );
+          if (uploadError) throw new Error(`Falha ao enviar ${originalFile.name}: ${uploadError.message}`);
+          return storage.getPublicUrl(path).data.publicUrl;
+        }));
+        if (activeModule === 'sale_vehicles') {
+          payload.image_urls = uploadedUrls;
+          payload.image_url = uploadedUrls[0] || null;
+        } else {
+          payload.image_url = uploadedUrls[0] || null;
+        }
       }
-      if(activeModule==='sale_vehicles'){payload.image_urls=uploadedUrls;payload.image_url=uploadedUrls[0]||null;}
-      else payload.image_url=uploadedUrls[0]||null;
+
+      const operation = editingId
+        ? supabase.from(cfg.table).update(payload).eq('id', editingId)
+        : supabase.from(cfg.table).insert(payload);
+      const result = await withTimeout(operation, 60000, 'Gravação do cadastro');
+      if (result.error) throw new Error(result.error.message);
+
+      setProductImageFiles([]);
+      resetForm();
+      await onRefresh();
+    } catch (error) {
+      console.error('Erro ao salvar cadastro:', error);
+      setLocalError(error?.message || 'Não foi possível salvar. Tente novamente.');
+    } finally {
+      setSaving(false);
     }
-    const result=editingId?await supabase.from(cfg.table).update(payload).eq('id',editingId):await supabase.from(cfg.table).insert(payload);
-    setSaving(false);if(result.error){setLocalError(result.error.message);return;}setProductImageFiles([]);resetForm();onRefresh();}
+  }
   async function removeRecord(id){if(!window.confirm('Confirma a exclusão deste registro?'))return;const {error}=await supabase.from(cfg.table).delete().eq('id',id);if(error)setLocalError(error.message);else onRefresh();}
   const columns=cfg?.columns || [];
   return <main className="dashboard-shell">
@@ -459,7 +528,7 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
       {activeModule==='sales'&&<SalesPanel services={services} records={records} recordsLoading={recordsLoading} onRefresh={onRefresh} onDeleteRecord={onDeleteRecord}/> }
       {activeModule==='payments'&&<PaymentsPanel records={records} recordsLoading={recordsLoading} onRefresh={onRefresh} onDeleteRecord={onDeleteRecord}/>}
       {activeModule==='store_orders'&&<StoreOrdersPanel records={records} recordsLoading={recordsLoading} onRefresh={onRefresh} onDeleteRecord={onDeleteRecord}/>}
-      {cfg&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingId?'Editar':'Cadastrar'} — {cfg.label}</h2><p>Preencha os campos e salve no banco de dados.</p></div><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><form className="admin-form-grid" onSubmit={saveRecord}>{cfg.fields.map(([key,label,type,required,options])=><label key={key} className={type==='textarea'?'wide-field':''}>{label}{type==='select'?<select required={required} value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}><option value="">Selecione</option>{options.map(o=>Array.isArray(o)?<option key={o[0]} value={o[0]}>{o[1]}</option>:<option key={o} value={o}>{o}</option>)}</select>:type==='textarea'?<textarea rows="3" value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/>:<input type={type==='checkbox'?'checkbox':type} required={required} min={type==='number'?0:undefined} checked={type==='checkbox'?Boolean(form[key]):undefined} value={type==='checkbox'?undefined:form[key]??''} onChange={e=>setForm(v=>({...v,[key]:type==='checkbox'?e.target.checked:e.target.value}))}/>}</label>)}{(activeModule==='products'||activeModule==='sale_vehicles')&&<label className="wide-field">Foto do veículo/produto<input type="file" accept="image/*" multiple onChange={e=>setProductImageFiles(Array.from(e.target.files||[]))}/>{form.image_url&&<img className="admin-image-preview" src={form.image_url} alt="Foto atual do produto"/>}{productImageFiles.length>0&&<small>{productImageFiles.length} foto(s) selecionada(s)</small>}</label>}<div className="form-buttons"><button className="button-primary" disabled={saving}>{saving?'Salvando…':'Salvar registro'}</button>{editingId&&<button type="button" className="button-secondary" onClick={resetForm}>Cancelar edição</button>}</div></form></div><div className="admin-section-card"><div className="card-heading"><div><h2>{cfg.label} cadastrados</h2><p>{records.length} registros carregados nesta consulta</p></div></div>{recordsLoading?<div className="loading-state">Carregando…</div>:!records.length?<div className="empty-admin"><span>▤</span><h3>Nenhum registro para exibir</h3><p>Cadastre o primeiro registro usando o formulário acima.</p></div>:<div className="responsive-table"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll('_',' ')}</th>)}<th>Ações</th></tr></thead><tbody>{records.map(row=><tr key={row.id}>{columns.map(k=><td key={k}>{k==='price_cents'?money(row[k]):k==='image_url'&&row[k]?<img className="admin-table-thumb" src={row[k]} alt="Foto do produto"/>:row[k]===null||row[k]===undefined?'—':typeof row[k]==='boolean'?(row[k]?'Sim':'Não'):String(row[k])}</td>)}<td className="actions-cell"><button onClick={()=>startEdit(row)}>Editar</button><button className="delete-action" onClick={()=>removeRecord(row.id)}>Excluir</button></td></tr>)}</tbody></table></div>}</div></section>}
+      {cfg&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingId?'Editar':'Cadastrar'} — {cfg.label}</h2><p>Preencha os campos e salve no banco de dados.</p></div><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><form className="admin-form-grid" onSubmit={saveRecord}>{cfg.fields.map(([key,label,type,required,options])=><label key={key} className={type==='textarea'?'wide-field':''}>{label}{type==='select'?<select required={required} value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}><option value="">Selecione</option>{options.map(o=>Array.isArray(o)?<option key={o[0]} value={o[0]}>{o[1]}</option>:<option key={o} value={o}>{o}</option>)}</select>:type==='textarea'?<textarea rows="3" value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/>:<input type={type==='checkbox'?'checkbox':type} required={required} min={type==='number'?0:undefined} checked={type==='checkbox'?Boolean(form[key]):undefined} value={type==='checkbox'?undefined:form[key]??''} onChange={e=>setForm(v=>({...v,[key]:type==='checkbox'?e.target.checked:e.target.value}))}/>}</label>)}{(activeModule==='products'||activeModule==='sale_vehicles')&&<label className="wide-field">Foto do veículo/produto<input type="file" accept="image/*" multiple onChange={e=>setProductImageFiles(Array.from(e.target.files||[]))}/>{form.image_url&&<img className="admin-image-preview" src={form.image_url} alt="Foto atual do produto"/>}{productImageFiles.length>0&&<small>{productImageFiles.length} foto(s) selecionada(s)</small>}</label>}<div className="form-buttons"><button className="button-primary" disabled={saving}>{saving?'Enviando fotos e salvando…':'Salvar registro'}</button>{editingId&&<button type="button" className="button-secondary" onClick={resetForm}>Cancelar edição</button>}</div></form></div><div className="admin-section-card"><div className="card-heading"><div><h2>{cfg.label} cadastrados</h2><p>{records.length} registros carregados nesta consulta</p></div></div>{recordsLoading?<div className="loading-state">Carregando…</div>:!records.length?<div className="empty-admin"><span>▤</span><h3>Nenhum registro para exibir</h3><p>Cadastre o primeiro registro usando o formulário acima.</p></div>:<div className="responsive-table"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll('_',' ')}</th>)}<th>Ações</th></tr></thead><tbody>{records.map(row=><tr key={row.id}>{columns.map(k=><td key={k}>{k==='price_cents'?money(row[k]):k==='image_url'&&row[k]?<img className="admin-table-thumb" src={row[k]} alt="Foto do produto"/>:row[k]===null||row[k]===undefined?'—':typeof row[k]==='boolean'?(row[k]?'Sim':'Não'):String(row[k])}</td>)}<td className="actions-cell"><button onClick={()=>startEdit(row)}>Editar</button><button className="delete-action" onClick={()=>removeRecord(row.id)}>Excluir</button></td></tr>)}</tbody></table></div>}</div></section>}
       <footer className="dashboard-footer">LP Lava Car Express · Painel administrativo</footer>
     </div><nav className="dashboard-mobile-nav">{modules.slice(0,5).map(m=><button key={m.id} className={activeModule===m.id?'selected':''} onClick={()=>navigate(m.id)}><span>{m.icon}</span><small>{m.label==='Visão geral'?'Início':m.label}</small></button>)}<button onClick={()=>setSidebarOpen(v=>!v)}><span>•••</span><small>Mais</small></button></nav>
   </main>;

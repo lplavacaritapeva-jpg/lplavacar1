@@ -131,3 +131,5 @@
 .reset-data-card { border: 1px solid rgba(190, 60, 60, .35); }
 .reset-data-card .delete-action { padding: 12px 18px; border-radius: 10px; background: #a83232; color: #fff; border: 0; cursor: pointer; font-weight: 700; }
 .reset-data-card .delete-action:hover { background: #842626; }
+
+.vehicle-photo-count{display:block;padding:5px 9px;font-size:.78rem;color:#fff;background:#171c1f;border-radius:7px;margin-top:6px;width:max-content}

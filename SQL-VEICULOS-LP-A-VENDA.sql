@@ -35,3 +35,14 @@ with check (public.is_admin());
 grant select on public.sale_vehicles to anon, authenticated;
 grant insert, update, delete on public.sale_vehicles to authenticated;
 grant usage, select on sequence public.sale_vehicles_id_seq to authenticated;
+
+-- Compatibilidade com tabela já criada anteriormente e suporte a várias fotos
+alter table public.sale_vehicles
+  add column if not exists image_url text,
+  add column if not exists image_urls text[] not null default '{}';
+
+-- Preserva a foto principal antiga na lista de fotos, se houver
+update public.sale_vehicles
+set image_urls = array[image_url]
+where image_url is not null
+  and coalesce(array_length(image_urls, 1), 0) = 0;

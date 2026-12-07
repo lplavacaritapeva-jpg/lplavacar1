@@ -92,47 +92,8 @@ function App() {
   }
 
   useEffect(() => {
-    if (!session || screen !== 'admin') return undefined;
-
-    let alive = true;
-    const refreshCurrentView = async () => {
-      if (!alive || document.visibilityState === 'hidden') return;
-      if (activeModule !== 'overview' && activeModule !== 'services') {
-        await loadRecords(activeModule);
-      }
-      await Promise.all([loadPublicServices(), loadPublicProducts()]);
-    };
-
-    // Carrega imediatamente ao entrar/trocar de módulo.
-    refreshCurrentView();
-
-    // Atualiza quando o usuário volta para a aba/app no celular.
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshCurrentView();
-    };
-    const handleFocus = () => refreshCurrentView();
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleFocus);
-
-    // Realtime quando as tabelas estão habilitadas na publicação do Supabase.
-    const channel = supabase
-      .channel(`lp-dashboard-${activeModule}`)
-      .on('postgres_changes', { event: '*', schema: 'public' }, () => {
-        refreshCurrentView();
-      })
-      .subscribe();
-
-    // Fallback: mantém os dados sincronizados mesmo se Realtime não estiver habilitado.
-    const intervalId = window.setInterval(refreshCurrentView, 30000);
-
-    return () => {
-      alive = false;
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleFocus);
-      window.clearInterval(intervalId);
-      supabase.removeChannel(channel);
-    };
-  }, [session, screen, activeModule]);
+    if (session && activeModule !== 'overview' && activeModule !== 'services') loadRecords(activeModule);
+  }, [session, activeModule]);
 
   const categories = useMemo(() => ['Tudo', ...new Set(services.map(s => s.category).filter(Boolean))], [services]);
   const visibleServices = useMemo(() => services.filter(s =>
@@ -257,7 +218,7 @@ function App() {
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
     services={services} serviceForm={serviceForm} setServiceForm={setServiceForm} serviceImageFile={serviceImageFile} setServiceImageFile={setServiceImageFile} editingService={editingService}
     onSaveService={saveService} onEditService={editService} onDeleteService={deleteService} busy={busy}
-    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => activeModule === 'services' ? loadPublicServices() : activeModule === 'overview' ? Promise.all([loadPublicServices(), loadPublicProducts()]) : loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
+    records={records} recordsLoading={recordsLoading} notice={notice} onRefresh={() => loadRecords(activeModule)} onDeleteRecord={adminDeleteRecord}
   />;
 
   return <main className="site-shell">
@@ -447,6 +408,29 @@ function StoreOrdersPanel({ records, recordsLoading, onRefresh, onDeleteRecord }
 
 function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, serviceImageFile, setServiceImageFile, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh, onDeleteRecord }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMessage, setResetMessage] = useState('');
+  async function runBusinessReset() {
+    if (resetConfirmText.trim() !== 'LIMPAR TUDO') {
+      setResetMessage('Digite exatamente LIMPAR TUDO para confirmar.');
+      return;
+    }
+    setResetBusy(true);
+    setResetMessage('');
+    const { error } = await supabase.rpc('lp_admin_reset_business_data');
+    setResetBusy(false);
+    if (error) {
+      setResetMessage(`Falha ao limpar: ${error.message}`);
+      return;
+    }
+    setResetMessage('Dados operacionais removidos. Sua conta de administrador e configurações foram preservadas.');
+    setResetConfirmText('');
+    setResetConfirmOpen(false);
+    setActiveModule('overview');
+    onRefresh();
+  }
   const [form, setForm] = useState({active:true,stock_qty:'0'});
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -473,7 +457,20 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
     <aside className={`dashboard-sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}><div className="dashboard-brand"><img src="/logo.png" alt="LP Lava Car"/><span>PAINEL DE CONTROLE</span></div><nav>{modules.map(m=><button key={m.id} className={activeModule===m.id?'selected':''} onClick={()=>navigate(m.id)}><span className="nav-icon">{m.icon}</span>{m.label}</button>)}</nav><div className="sidebar-bottom"><button onClick={onBack}>↗ Ver site</button><button onClick={onSignOut}>⇥ Sair da conta</button></div></aside>
     <div className="dashboard-main"><header className="dashboard-topbar"><button className="sidebar-toggle" onClick={()=>setSidebarOpen(v=>!v)}>☰</button><div><p className="eyebrow">LP Lava Car Express</p><h1>{activeLabel}</h1></div><button className="topbar-site" onClick={onBack}>Ver site ↗</button><button className="topbar-logout" onClick={onSignOut} title="Encerrar sessão">⇥ Sair do admin</button></header>
       {notice&&<div className="dashboard-alert">{notice}</div>}{localError&&<div className="dashboard-alert">{localError}</div>}
-      {activeModule==='overview'&&<section className="dashboard-content"><div className="welcome-panel"><div><p className="eyebrow">Bem-vindo de volta</p><h2>Seu negócio, em um só lugar.</h2><p>Gerencie clientes, veículos, serviços e a operação do Lava Car.</p></div><span className="welcome-symbol">✦</span></div><div className="metric-grid"><article><span>Serviços disponíveis</span><strong>{services.length}</strong><small>Catálogo atual</small></article><article><span>Módulos de gestão</span><strong>{modules.length - 1}</strong><small>Operação administrativa</small></article><article><span>Integração</span><strong className="metric-status">{isSupabaseConfigured?'Conectada':'Pendente'}</strong><small>Banco de dados Supabase</small></article></div><div className="quick-panel"><h3>Acesso rápido</h3><p>Escolha uma área para administrar.</p><div className="quick-grid">{modules.filter(m=>m.id!=='overview').map(m=><button key={m.id} onClick={()=>navigate(m.id)}><span>{m.icon}</span>{m.label}<b>→</b></button>)}</div></div><div className="admin-section-card reset-data-card"><div className="card-heading"><div><h2>Preparar ambiente do zero</h2><p>Apaga os dados operacionais: clientes, veículos, agendamentos, vendas, pagamentos, pedidos, produtos, serviços e despesas. Mantém sua conta de administrador e as configurações.</p></div></div><button className="delete-action" onClick={async()=>{const confirmation=window.prompt('Esta ação é irreversível. Digite LIMPAR TUDO para apagar os dados operacionais.');if(confirmation!=='LIMPAR TUDO')return;const {error}=await supabase.rpc('lp_admin_reset_business_data');if(error){window.alert(`Falha ao limpar: ${error.message}`);}else{window.alert('Dados operacionais removidos. O acesso administrativo e as configurações foram preservados.');setActiveModule('overview');}}}>Limpar dados e começar do zero</button></div></section>}
+      {activeModule==='overview'&&<section className="dashboard-content"><div className="welcome-panel"><div><p className="eyebrow">Bem-vindo de volta</p><h2>Seu negócio, em um só lugar.</h2><p>Gerencie clientes, veículos, serviços e a operação do Lava Car.</p></div><span className="welcome-symbol">✦</span></div><div className="metric-grid"><article><span>Serviços disponíveis</span><strong>{services.length}</strong><small>Catálogo atual</small></article><article><span>Módulos de gestão</span><strong>{modules.length - 1}</strong><small>Operação administrativa</small></article><article><span>Integração</span><strong className="metric-status">{isSupabaseConfigured?'Conectada':'Pendente'}</strong><small>Banco de dados Supabase</small></article></div><div className="quick-panel"><h3>Acesso rápido</h3><p>Escolha uma área para administrar.</p><div className="quick-grid">{modules.filter(m=>m.id!=='overview').map(m=><button key={m.id} onClick={()=>navigate(m.id)}><span>{m.icon}</span>{m.label}<b>→</b></button>)}</div></div><div className="admin-section-card reset-data-card"><div className="card-heading"><div><h2>Preparar ambiente do zero</h2><p>Apaga os dados operacionais: clientes, veículos, agendamentos, vendas, pagamentos, pedidos, produtos, serviços e despesas. Mantém sua conta de administrador e as configurações.</p></div></div><button type="button" className="delete-action" onClick={()=>{setResetMessage('');setResetConfirmText('');setResetConfirmOpen(true);}}>Limpar dados e começar do zero</button>
+      {resetMessage && <div className="dashboard-alert" role="status">{resetMessage}</div>}
+      {resetConfirmOpen && <div className="admin-section-card" style={{marginTop:'16px',border:'2px solid #b91c1c'}}>
+        <h3>Confirmar limpeza do ambiente</h3>
+        <p>Esta ação é permanente. Serão apagados clientes, veículos, agendamentos, vendas, pagamentos, pedidos, produtos, serviços e despesas. Sua conta de administrador e as configurações serão preservadas.</p>
+        <label>Digite <strong>LIMPAR TUDO</strong> para confirmar
+          <input type="text" autoComplete="off" value={resetConfirmText} onChange={e=>setResetConfirmText(e.target.value)} placeholder="LIMPAR TUDO" />
+        </label>
+        <div className="form-buttons">
+          <button type="button" className="delete-action" disabled={resetBusy} onClick={runBusinessReset}>{resetBusy?'Limpando…':'Confirmar limpeza'}</button>
+          <button type="button" className="button-secondary" disabled={resetBusy} onClick={()=>{setResetConfirmOpen(false);setResetConfirmText('');setResetMessage('');}}>Cancelar</button>
+        </div>
+      </div>}
+    </div></section>}
       {activeModule==='services'&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingService?'Editar serviço':'Cadastrar serviço'}</h2><p>Os serviços ativos aparecem no site público.</p></div></div><form className="admin-form-grid" onSubmit={onSaveService}><label>Nome do serviço<input required value={serviceForm.name} onChange={e=>setServiceForm(v=>({...v,name:e.target.value}))}/></label><label>Preço (R$)<input type="number" min="0" step="0.01" value={serviceForm.price} onChange={e=>setServiceForm(v=>({...v,price:e.target.value}))}/></label><label>Duração (minutos)<input type="number" min="1" value={serviceForm.duration} onChange={e=>setServiceForm(v=>({...v,duration:e.target.value}))}/></label><label className="wide-field">Descrição<textarea rows="3" value={serviceForm.description} onChange={e=>setServiceForm(v=>({...v,description:e.target.value}))}/></label><label className="wide-field">Foto do serviço<input type="file" accept="image/*" onChange={e=>setServiceImageFile(e.target.files?.[0] || null)}/>{serviceForm.image_url && !serviceImageFile && <img className="admin-image-preview" src={serviceForm.image_url} alt="Foto atual do serviço"/>}{serviceImageFile && <small>Imagem selecionada: {serviceImageFile.name}</small>}</label><label className="checkbox-field"><input type="checkbox" checked={serviceForm.active} onChange={e=>setServiceForm(v=>({...v,active:e.target.checked}))}/> Serviço ativo</label><div className="form-buttons"><button className="button-primary" disabled={busy}>Salvar serviço</button></div></form></div><div className="admin-section-card"><div className="card-heading"><h2>Serviços cadastrados ({services.length})</h2><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><div className="responsive-table"><table><thead><tr><th>Serviço</th><th>Preço</th><th>Duração</th><th>Status</th><th>Ações</th></tr></thead><tbody>{services.map(s=><tr key={s.id}><td>{s.name}<small>{s.description}</small></td><td>{money(s.price_cents)}</td><td>{s.duration_min} min</td><td>{s.active?'Ativo':'Inativo'}</td><td className="actions-cell"><button onClick={()=>onEditService(s)}>Editar</button><button className="delete-action" onClick={()=>onDeleteService(s.id)}>Excluir</button></td></tr>)}</tbody></table></div></div></section>}
       {activeModule==='sales'&&<SalesPanel services={services} records={records} recordsLoading={recordsLoading} onRefresh={onRefresh} onDeleteRecord={onDeleteRecord}/> }
       {activeModule==='payments'&&<PaymentsPanel records={records} recordsLoading={recordsLoading} onRefresh={onRefresh} onDeleteRecord={onDeleteRecord}/>}

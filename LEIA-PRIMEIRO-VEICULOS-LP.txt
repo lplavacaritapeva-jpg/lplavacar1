@@ -9,3 +9,5 @@ CORREÇÃO DO CADASTRO — VEÍCULOS DA LP LAVA CAR À VENDA
 4. As fotos ficam vinculadas ao mesmo veículo. A primeira será a foto principal na vitrine.
 
 A tabela e o cadastro de veículos dos clientes não são alterados.
+
+5. Se aparecer erro de constraint no campo Status, execute também SQL-CORRIGIR-STATUS-VEICULOS-LP.sql no Supabase.

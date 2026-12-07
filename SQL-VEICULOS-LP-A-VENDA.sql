@@ -46,3 +46,18 @@ update public.sale_vehicles
 set image_urls = array[image_url]
 where image_url is not null
   and coalesce(array_length(image_urls, 1), 0) = 0;
+
+
+-- Ajusta a constraint em instalações existentes para os valores do aplicativo.
+alter table public.sale_vehicles drop constraint if exists sale_vehicles_status_check;
+update public.sale_vehicles set status = case lower(trim(status))
+  when 'available' then 'disponivel'
+  when 'reserved' then 'reservado'
+  when 'sold' then 'vendido'
+  when 'disponível' then 'disponivel'
+  else lower(trim(status)) end
+where status is not null;
+alter table public.sale_vehicles alter column status set default 'disponivel';
+alter table public.sale_vehicles add constraint sale_vehicles_status_check
+  check (status in ('disponivel','reservado','vendido'));
+notify pgrst, 'reload schema';

@@ -1,0 +1,16 @@
+ATUALIZAÇÃO — LOJA ONLINE LP LAVA CAR EXPRESS
+
+1. No Supabase SQL Editor, execute TODO o arquivo SQL-LOJA-ONLINE.sql.
+2. Depois, envie os arquivos deste projeto para o GitHub e aguarde o deploy da Vercel.
+3. Na página pública, os produtos terão botão Adicionar ao carrinho.
+4. O pedido é criado como pendente, com retirada no Lava Car e pagamento Pix.
+5. No painel administrativo, abra "Pedidos da loja" e confirme o Pix somente após conferir o crédito na conta.
+6. A confirmação atualiza o estoque de forma transacional.
+7. Depois de enviar o pedido, o cliente pode tocar em "Avisar o Lava Car pelo WhatsApp" para abrir a conversa com o número configurado.
+
+IMPORTANTE:
+- A chave Pix configurada na tela é o CNPJ 44.830.852/0001-81.
+- O site não consegue confirmar pagamento automaticamente usando apenas a chave Pix. A confirmação é manual.
+- O aviso por WhatsApp abre uma mensagem pronta para o cliente enviar. Envio automático pelo sistema exige integração com WhatsApp Business API e credenciais.
+- O pedido é validado pelo banco e os preços são lidos diretamente da tabela products; não confia no preço enviado pelo navegador.
+- Estoque é baixado somente na confirmação do Pix.

@@ -15,6 +15,7 @@ const modules = [
   { id: 'customers', label: 'Clientes', icon: '♙' },
   { id: 'vehicles', label: 'Veículos', icon: '▱' },
   { id: 'sales', label: 'Vendas', icon: '▣' },
+  { id: 'store_orders', label: 'Pedidos da loja', icon: '🛍' },
   { id: 'payments', label: 'Pagamentos', icon: '＄' },
   { id: 'products', label: 'Produtos e estoque', icon: '▤' },
   { id: 'expenses', label: 'Despesas', icon: '↘' },
@@ -26,6 +27,11 @@ const dateTime = value => value ? new Date(value).toLocaleString('pt-BR', { date
 function App() {
   const [services, setServices] = useState(demoServices);
   const [publicProducts, setPublicProducts] = useState([]);
+  const [storeCart, setStoreCart] = useState([]);
+  const [storeCustomer, setStoreCustomer] = useState({ name: '', phone: '' });
+  const [storeNotice, setStoreNotice] = useState('');
+  const [storeOrderMessage, setStoreOrderMessage] = useState('');
+  const [storeOrderBusy, setStoreOrderBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Tudo');
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -54,7 +60,7 @@ function App() {
   useEffect(() => { loadPublicServices(); loadPublicProducts(); }, []);
   async function loadPublicProducts() {
     if (!isSupabaseConfigured) return;
-    const { data, error } = await supabase.from('products').select('id,name,description,price_cents,image_url').eq('active', true).gt('stock_qty', 0).order('name');
+    const { data, error } = await supabase.from('products').select('id,name,description,price_cents,image_url,stock_qty').eq('active', true).gt('stock_qty', 0).order('name');
     if (!error) setPublicProducts(data || []);
   }
   async function loadPublicServices() {
@@ -152,6 +158,36 @@ function App() {
     else { setNotice('Solicitação enviada! Nossa equipe entrará em contato para confirmar.'); setAppointmentForm({ customer_name: '', phone: '', vehicle: '', plate: '', start_at: '', service_id: '' }); }
   }
 
+  function addStoreProduct(product) {
+    setStoreNotice('');
+    setStoreCart(items => {
+      const found = items.find(x => x.id === product.id);
+      const nextQty = (found?.quantity || 0) + 1;
+      if (nextQty > Number(product.stock_qty || 0)) { setStoreNotice(`Estoque disponível para ${product.name}: ${product.stock_qty}.`); return items; }
+      return found ? items.map(x => x.id === product.id ? { ...x, quantity: nextQty } : x) : [...items, { id: product.id, name: product.name, price_cents: product.price_cents, quantity: 1 }];
+    });
+  }
+  const storeTotalCents = storeCart.reduce((sum, item) => sum + item.price_cents * item.quantity, 0);
+  async function submitStoreOrder(event) {
+    event.preventDefault(); setStoreNotice(''); setStoreOrderMessage('');
+    if (!storeCart.length) { setStoreNotice('Adicione pelo menos um produto ao carrinho.'); return; }
+    if (!storeCustomer.name.trim() || storeCustomer.phone.replace(/\\D/g, '').length < 10) { setStoreNotice('Informe seu nome e um WhatsApp válido.'); return; }
+    if (!isSupabaseConfigured) { setStoreNotice('A loja online precisa estar conectada ao banco de dados.'); return; }
+    setStoreOrderBusy(true);
+    const { data, error } = await supabase.rpc('lp_create_store_order', {
+      p_customer_name: storeCustomer.name.trim(),
+      p_phone: storeCustomer.phone.trim(),
+      p_items: storeCart.map(({ id, quantity }) => ({ product_id: id, quantity }))
+    });
+    setStoreOrderBusy(false);
+    if (error) { setStoreNotice(`Não foi possível criar o pedido: ${error.message}`); return; }
+    const orderCode = typeof data === 'string' ? data : (data?.order_code || data?.code || String(data || ''));
+    setStoreOrderMessage({ code: orderCode, total: storeTotalCents });
+    setStoreCart([]);
+    await loadPublicProducts();
+    setStoreNotice('Pedido registrado! Faça o Pix usando o CNPJ abaixo. O pedido ficará aguardando a confirmação da equipe.');
+  }
+
   if (screen === 'login') return <LoginScreen email={email} setEmail={setEmail} password={password} setPassword={setPassword} onSubmit={signIn} onBack={() => setScreen('site')} busy={busy} notice={notice} configured={isSupabaseConfigured} authReady={authReady} />;
   if (screen === 'admin' && session) return <AdminDashboard
     activeModule={activeModule} setActiveModule={setActiveModule} onBack={() => setScreen('site')} onSignOut={signOut}
@@ -185,7 +221,9 @@ function App() {
       {!visibleServices.length && <p className="empty-state">Nenhum serviço encontrado.</p>}
     </section>
 
-    {publicProducts.length > 0 && <section className="services-section products-section" id="produtos"><div className="section-title"><div><p className="eyebrow">Nossa loja</p><h2>Produtos disponíveis</h2><p>Confira os produtos disponíveis no Lava Car.</p></div></div><div className="service-grid">{publicProducts.map(item => <article className="service-card" key={item.id}><div className="service-art">{item.image_url ? <img src={item.image_url} alt={item.name}/> : <span>◇</span>}</div><div className="service-card-content"><h3>{item.name}</h3><p>{item.description || ''}</p><div className="service-bottom"><strong>{money(item.price_cents)}</strong><span>Disponível</span></div></div></article>)}</div></section>}
+    {publicProducts.length > 0 && <section className="services-section products-section" id="produtos"><div className="section-title"><div><p className="eyebrow">Nossa loja</p><h2>Produtos disponíveis</h2><p>Escolha seus produtos e finalize o pedido para retirar no Lava Car.</p></div></div><div className="service-grid">{publicProducts.map(item => <article className="service-card" key={item.id}><div className="service-art">{item.image_url ? <img src={item.image_url} alt={item.name}/> : <span>◇</span>}</div><div className="service-card-content"><h3>{item.name}</h3><p>{item.description || ''}</p><div className="service-bottom"><strong>{money(item.price_cents)}</strong><button type="button" className="button-primary" onClick={() => addStoreProduct(item)}>Adicionar ao carrinho +</button></div></div></article>)}</div>
+      <div className="store-checkout"><div className="store-cart"><h3>Seu carrinho</h3>{!storeCart.length?<p>Seu carrinho está vazio.</p>:<>{storeCart.map(item=><div className="store-cart-row" key={item.id}><span>{item.name} × {item.quantity}</span><strong>{money(item.price_cents*item.quantity)}</strong><button type="button" onClick={()=>setStoreCart(v=>v.filter(x=>x.id!==item.id))}>Remover</button></div>)}<p className="store-total">Total: {money(storeTotalCents)}</p></>}</div>
+      <form className="booking-form store-order-form" onSubmit={submitStoreOrder}><div className="form-heading"><h3>Finalizar pedido</h3><p>Pagamento via Pix · Retirada no Lava Car Express</p></div><label>Nome completo *<input required value={storeCustomer.name} onChange={e=>setStoreCustomer(v=>({...v,name:e.target.value}))} placeholder="Seu nome"/></label><label>WhatsApp *<input required value={storeCustomer.phone} onChange={e=>setStoreCustomer(v=>({...v,phone:e.target.value}))} placeholder="(15) 99999-9999"/></label><div className="pix-instructions"><strong>Chave Pix — CNPJ</strong><p>44.830.852/0001-81</p><button type="button" className="button-secondary" onClick={()=>{navigator.clipboard?.writeText('44830852000181');setStoreNotice('CNPJ Pix copiado, se permitido pelo navegador.')}}>Copiar chave Pix</button><small>Após enviar o pedido, realize o Pix e aguarde a confirmação da equipe. A chave não confirma o pagamento automaticamente.</small></div><button className="button-primary form-submit" disabled={storeOrderBusy||!storeCart.length}>{storeOrderBusy?'Enviando pedido…':'Enviar pedido ↗'}</button>{storeNotice&&<p className="form-notice">{storeNotice}</p>}{storeOrderMessage&&<a className="button-primary" target="_blank" rel="noreferrer" href={`https://wa.me/5515997378341?text=${encodeURIComponent(`Olá! Fiz o pedido ${storeOrderMessage.code} na loja do Lava Car Express. Nome: ${storeCustomer.name}. Total: ${money(storeOrderMessage.total)}. Vou enviar o comprovante Pix.`)}`}>Avisar o Lava Car pelo WhatsApp</a>}</form></div></section>}
     <section className="booking-section" id="agendar"><div className="booking-intro"><p className="eyebrow">Vamos cuidar do seu carro?</p><h2>Agende seu<br /><span>atendimento.</span></h2><p>Preencha seus dados e nossa equipe entrará em contato para confirmar o melhor horário.</p><div className="booking-note">✦ Seu horário será confirmado pela nossa equipe.</div></div>
       <form className="booking-form" onSubmit={submitAppointment}><div className="form-heading"><h3>Solicitar agendamento</h3><p>Campos com * são obrigatórios.</p></div>
         <label>Nome completo *<input required value={appointmentForm.customer_name} onChange={e => setAppointmentForm(v => ({ ...v, customer_name: e.target.value }))} placeholder="Seu nome" /></label>
@@ -326,6 +364,23 @@ function SalesPanel({ services, records, recordsLoading, onRefresh }) {
   </section>;
 }
 
+function StoreOrdersPanel({ records, recordsLoading, onRefresh }) {
+  const [busyId, setBusyId] = useState(null);
+  const [message, setMessage] = useState('');
+  async function confirmPayment(id) {
+    if (!window.confirm('Confirmar o recebimento do Pix? Isso atualizará o estoque dos produtos deste pedido.')) return;
+    setBusyId(id); setMessage('');
+    const { error } = await supabase.rpc('lp_confirm_store_order', { p_order_id: id });
+    setBusyId(null);
+    if (error) setMessage(`Não foi possível confirmar: ${error.message}`);
+    else { setMessage('Pagamento confirmado e estoque atualizado.'); onRefresh(); }
+  }
+  return <section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>Pedidos da loja online</h2><p>Confirme o Pix somente depois de verificar o recebimento na conta do Lava Car.</p></div><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div>
+    {message&&<div className="dashboard-alert">{message}</div>}
+    {recordsLoading?<div className="loading-state">Carregando…</div>:!records.length?<div className="empty-admin"><h3>Nenhum pedido recebido</h3></div>:<div className="responsive-table"><table><thead><tr>{['Código','Cliente','WhatsApp','Total','Status','Criado em','Ação'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{records.map(r=><tr key={r.id}><td>{r.order_code||r.id}</td><td>{r.customer_name}</td><td>{r.phone}</td><td>{money(r.total_cents)}</td><td>{r.status}</td><td>{dateTime(r.created_at)}</td><td>{r.status==='pending'?<button className="button-primary" disabled={busyId===r.id} onClick={()=>confirmPayment(r.id)}>{busyId===r.id?'Confirmando…':'Confirmar Pix'}</button>: '—'}</td></tr>)}</tbody></table></div>}
+  </div></section>;
+}
+
 function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, services, serviceForm, setServiceForm, editingService, onSaveService, onEditService, onDeleteService, busy, records, recordsLoading, notice, onRefresh }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [form, setForm] = useState({active:true,stock_qty:'0'});
@@ -358,6 +413,7 @@ function AdminDashboard({ activeModule, setActiveModule, onBack, onSignOut, serv
       {activeModule==='services'&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingService?'Editar serviço':'Cadastrar serviço'}</h2><p>Os serviços ativos aparecem no site público.</p></div></div><form className="admin-form-grid" onSubmit={onSaveService}><label>Nome do serviço<input required value={serviceForm.name} onChange={e=>setServiceForm(v=>({...v,name:e.target.value}))}/></label><label>Preço (R$)<input type="number" min="0" step="0.01" value={serviceForm.price} onChange={e=>setServiceForm(v=>({...v,price:e.target.value}))}/></label><label>Duração (minutos)<input type="number" min="1" value={serviceForm.duration} onChange={e=>setServiceForm(v=>({...v,duration:e.target.value}))}/></label><label className="wide-field">Descrição<textarea rows="3" value={serviceForm.description} onChange={e=>setServiceForm(v=>({...v,description:e.target.value}))}/></label><label className="wide-field">Foto do serviço<input type="file" accept="image/*" onChange={e=>setServiceImageFile(e.target.files?.[0] || null)}/>{serviceForm.image_url && !serviceImageFile && <img className="admin-image-preview" src={serviceForm.image_url} alt="Foto atual do serviço"/>}{serviceImageFile && <small>Imagem selecionada: {serviceImageFile.name}</small>}</label><label className="checkbox-field"><input type="checkbox" checked={serviceForm.active} onChange={e=>setServiceForm(v=>({...v,active:e.target.checked}))}/> Serviço ativo</label><div className="form-buttons"><button className="button-primary" disabled={busy}>Salvar serviço</button></div></form></div><div className="admin-section-card"><div className="card-heading"><h2>Serviços cadastrados ({services.length})</h2><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><div className="responsive-table"><table><thead><tr><th>Serviço</th><th>Preço</th><th>Duração</th><th>Status</th><th>Ações</th></tr></thead><tbody>{services.map(s=><tr key={s.id}><td>{s.name}<small>{s.description}</small></td><td>{money(s.price_cents)}</td><td>{s.duration_min} min</td><td>{s.active?'Ativo':'Inativo'}</td><td className="actions-cell"><button onClick={()=>onEditService(s)}>Editar</button><button className="delete-action" onClick={()=>onDeleteService(s.id)}>Excluir</button></td></tr>)}</tbody></table></div></div></section>}
       {activeModule==='sales'&&<SalesPanel services={services} records={records} recordsLoading={recordsLoading} onRefresh={onRefresh}/> }
       {activeModule==='payments'&&<PaymentsPanel records={records} recordsLoading={recordsLoading} onRefresh={onRefresh}/>}
+      {activeModule==='store_orders'&&<StoreOrdersPanel records={records} recordsLoading={recordsLoading} onRefresh={onRefresh}/>}
       {cfg&&<section className="dashboard-content"><div className="admin-section-card"><div className="card-heading"><div><h2>{editingId?'Editar':'Cadastrar'} — {cfg.label}</h2><p>Preencha os campos e salve no banco de dados.</p></div><button className="button-secondary" onClick={onRefresh}>↻ Atualizar</button></div><form className="admin-form-grid" onSubmit={saveRecord}>{cfg.fields.map(([key,label,type,required,options])=><label key={key} className={type==='textarea'?'wide-field':''}>{label}{type==='select'?<select required={required} value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}><option value="">Selecione</option>{options.map(o=>Array.isArray(o)?<option key={o[0]} value={o[0]}>{o[1]}</option>:<option key={o} value={o}>{o}</option>)}</select>:type==='textarea'?<textarea rows="3" value={form[key]??''} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/>:<input type={type==='checkbox'?'checkbox':type} required={required} min={type==='number'?0:undefined} checked={type==='checkbox'?Boolean(form[key]):undefined} value={type==='checkbox'?undefined:form[key]??''} onChange={e=>setForm(v=>({...v,[key]:type==='checkbox'?e.target.checked:e.target.value}))}/>}</label>)}{activeModule==='products'&&<label className="wide-field">Foto do produto<input type="file" accept="image/*" onChange={e=>setProductImageFile(e.target.files?.[0]||null)}/>{form.image_url&&<img className="admin-image-preview" src={form.image_url} alt="Foto atual do produto"/>}{productImageFile&&<small>Imagem selecionada: {productImageFile.name}</small>}</label>}<div className="form-buttons"><button className="button-primary" disabled={saving}>{saving?'Salvando…':'Salvar registro'}</button>{editingId&&<button type="button" className="button-secondary" onClick={resetForm}>Cancelar edição</button>}</div></form></div><div className="admin-section-card"><div className="card-heading"><div><h2>{cfg.label} cadastrados</h2><p>{records.length} registros carregados nesta consulta</p></div></div>{recordsLoading?<div className="loading-state">Carregando…</div>:!records.length?<div className="empty-admin"><span>▤</span><h3>Nenhum registro para exibir</h3><p>Cadastre o primeiro registro usando o formulário acima.</p></div>:<div className="responsive-table"><table><thead><tr>{columns.map(k=><th key={k}>{k.replaceAll('_',' ')}</th>)}<th>Ações</th></tr></thead><tbody>{records.map(row=><tr key={row.id}>{columns.map(k=><td key={k}>{k==='image_url'&&row[k]?<img className="admin-table-thumb" src={row[k]} alt="Foto do produto"/>:row[k]===null||row[k]===undefined?'—':typeof row[k]==='boolean'?(row[k]?'Sim':'Não'):String(row[k])}</td>)}<td className="actions-cell"><button onClick={()=>startEdit(row)}>Editar</button><button className="delete-action" onClick={()=>removeRecord(row.id)}>Excluir</button></td></tr>)}</tbody></table></div>}</div></section>}
       <footer className="dashboard-footer">LP Lava Car Express · Painel administrativo</footer>
     </div><nav className="dashboard-mobile-nav">{modules.slice(0,5).map(m=><button key={m.id} className={activeModule===m.id?'selected':''} onClick={()=>navigate(m.id)}><span>{m.icon}</span><small>{m.label==='Visão geral'?'Início':m.label}</small></button>)}<button onClick={()=>setSidebarOpen(v=>!v)}><span>•••</span><small>Mais</small></button></nav>

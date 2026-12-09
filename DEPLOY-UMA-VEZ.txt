@@ -1,0 +1,21 @@
+LP LAVA CAR EXPRESS — PACOTE COMPLETO ATUALIZADO
+
+Este pacote contém o projeto completo para substituir a versão atual em uma única atualização.
+
+COMO PUBLICAR
+1. Faça backup/download do projeto atual antes de substituir.
+2. Extraia este ZIP. A pasta raiz contém package.json, index.html, vite.config.js, vercel.json e src/.
+3. Envie/substitua TODOS os arquivos e pastas do projeto no repositório GitHub conectado à Vercel, mantendo a estrutura da raiz (não envie a pasta externa do ZIP como uma subpasta).
+4. Faça um único commit na branch configurada na Vercel (normalmente main). A Vercel iniciará o deploy automaticamente.
+5. Em Vercel > Settings > Environment Variables, confirme que existem:
+   - VITE_SUPABASE_URL
+   - VITE_SUPABASE_PUBLISHABLE_KEY
+   Preserve os valores atuais do projeto Supabase; NÃO use os valores de exemplo deste pacote.
+6. Aguarde o deploy terminar e teste o site no celular e no computador.
+
+IMPORTANTE
+- Não existe arquivo .env real neste pacote. O arquivo .env.example é apenas um modelo, sem credenciais.
+- Não altere nem execute os arquivos SQL deste pacote para fazer este deploy. Eles são scripts/documentação de banco e não fazem parte da publicação do frontend.
+- As alterações de sincronização usam Supabase Realtime quando disponível e atualização periódica como alternativa.
+- A sintaxe JSX de src/App.jsx foi verificada sem diagnósticos. A compilação completa do Vite não foi confirmada neste ambiente porque a instalação das dependências excedeu o tempo limite. O deploy deve ser conferido no log de build da Vercel.
+- Este pacote não altera o banco de dados nem confirma que as tabelas/Realtime estão habilitados no Supabase.

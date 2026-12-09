@@ -80,9 +80,54 @@ function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  useEffect(() => { loadPublicServices(); loadPublicProducts(); loadSaleVehicles(); }, []);
-  async function loadSaleVehicles() {
-    setSaleVehiclesLoading(true);
+  useEffect(() => {
+    loadPublicServices();
+    loadPublicProducts();
+    loadSaleVehicles();
+
+    if (!isSupabaseConfigured) return undefined;
+
+    // Atualização instantânea quando o Supabase Realtime estiver habilitado
+    // para public.sale_vehicles. O polling abaixo funciona como fallback.
+    const channel = supabase
+      .channel('public-sale-vehicles-live')
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'sale_vehicles',
+      }, () => {
+        loadSaleVehicles({ showLoading: false });
+      })
+      .subscribe();
+
+    // Fallback para celulares/navegadores em que o Realtime não esteja ativo.
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadSaleVehicles({ showLoading: false });
+      }
+    }, 20000);
+
+    // Celulares podem suspender timers em segundo plano. Atualiza ao voltar.
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadSaleVehicles({ showLoading: false });
+      }
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener('pageshow', refreshWhenVisible);
+
+    return () => {
+      window.clearInterval(refreshTimer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener('pageshow', refreshWhenVisible);
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  async function loadSaleVehicles({ showLoading = true } = {}) {
+    if (showLoading) setSaleVehiclesLoading(true);
     setSaleVehiclesError('');
     if (!isSupabaseConfigured) {
       setSaleVehiclesError('Não foi possível conectar ao catálogo de veículos.');
